@@ -1,0 +1,1257 @@
+{
+  "entities": {
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Platform super-admin access record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "operations_admin", "support_agent"]
+        },
+        "staffId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "PlatformStaff": {
+      "title": "PlatformStaff",
+      "description": "Email-invited platform owner team member and governance role.",
+      "type": "object",
+      "properties": {
+        "staffId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "operations_admin", "support_agent"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "active", "revoked"]
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "invitedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "invitedByEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "staffId",
+        "email",
+        "displayName",
+        "role",
+        "status",
+        "invitedByUid",
+        "invitedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlatformDirectory": {
+      "title": "PlatformDirectory",
+      "description": "Bounded platform tenant ID index for authorized platform admins.",
+      "type": "object",
+      "properties": {
+        "tenantIds": {
+          "type": "array"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantIds", "updatedByUid", "updatedAt"]
+    },
+    "PlatformPublicConfig": {
+      "title": "PlatformPublicConfig",
+      "description": "Publicly readable platform pricing, domain routing, announcement, and enabled payment gateway flags.",
+      "type": "object",
+      "properties": {
+        "appDomain": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "adminDomain": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "landingDomain": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "supportEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "defaultCurrency": { "type": "string", "enum": ["USD", "EGP", "SAR", "AED"] },
+        "allowSelfSignup": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "announcementText": { "type": "string", "maxLength": 240 },
+        "starterPriceUsd": { "type": "number" },
+        "growthPriceUsd": { "type": "number" },
+        "enterprisePriceUsd": { "type": "number" },
+        "starterQuota": { "type": "number" },
+        "growthQuota": { "type": "number" },
+        "enterpriseQuota": { "type": "number" },
+        "enabledGateways": { "type": "array" },
+        "customAddons": { "type": "array" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "appDomain",
+        "adminDomain",
+        "landingDomain",
+        "supportEmail",
+        "defaultCurrency",
+        "allowSelfSignup",
+        "maintenanceMode",
+        "announcementText",
+        "starterPriceUsd",
+        "growthPriceUsd",
+        "enterprisePriceUsd",
+        "starterQuota",
+        "growthQuota",
+        "enterpriseQuota",
+        "enabledGateways",
+        "customAddons",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "PlatformGatewaySettings": {
+      "title": "PlatformGatewaySettings",
+      "description": "Private owner-only payment gateway keys, merchant IDs, and settlement bank instructions.",
+      "type": "object",
+      "properties": {
+        "stripeEnabled": { "type": "boolean" },
+        "stripeMode": { "type": "string", "enum": ["test", "live"] },
+        "stripePublishableKey": { "type": "string", "maxLength": 160 },
+        "stripeSecretMasked": { "type": "string", "maxLength": 160 },
+        "paymobEnabled": { "type": "boolean" },
+        "paymobMode": { "type": "string", "enum": ["test", "live"] },
+        "paymobIntegrationId": { "type": "string", "maxLength": 64 },
+        "paymobIframeId": { "type": "string", "maxLength": 64 },
+        "paymobApiKeyMasked": { "type": "string", "maxLength": 160 },
+        "tapEnabled": { "type": "boolean" },
+        "tapPublishableKey": { "type": "string", "maxLength": 160 },
+        "bankTransferEnabled": { "type": "boolean" },
+        "bankTransferInstructions": { "type": "string", "maxLength": 400 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stripeEnabled",
+        "stripeMode",
+        "stripePublishableKey",
+        "stripeSecretMasked",
+        "paymobEnabled",
+        "paymobMode",
+        "paymobIntegrationId",
+        "paymobIframeId",
+        "paymobApiKeyMasked",
+        "tapEnabled",
+        "tapPublishableKey",
+        "bankTransferEnabled",
+        "bankTransferInstructions",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "PlatformInvoice": {
+      "title": "PlatformInvoice",
+      "description": "SaaS subscription invoice issued to a tenant organization for Owner Portal billing.",
+      "type": "object",
+      "properties": {
+        "invoiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "tenantOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["Starter", "Growth", "Enterprise"]
+        },
+        "billingPeriod": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "amountUsd": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Paid", "Overdue", "Void"]
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "issuedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "billingEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Card Checkout", "Invoice Request", "Admin Issued", "Stripe", "Paymob", "Tap"]
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "invoiceId",
+        "invoiceNumber",
+        "tenantId",
+        "tenantName",
+        "tenantOwnerUid",
+        "plan",
+        "billingPeriod",
+        "amountUsd",
+        "status",
+        "dueDate",
+        "issuedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active tenant selection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "activeTenantId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserTenantMembership": {
+      "title": "UserTenantMembership",
+      "description": "Per-user workspace membership index for multi-tenant switching.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "operator", "viewer"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantId", "tenantName", "slug", "role", "status", "joinedAt", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Isolated multi-tenant SaaS WMS organization workspace.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["Starter", "Growth", "Enterprise"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Suspended"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defaultRegion": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "monthlyOrderQuota": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "name",
+        "slug",
+        "plan",
+        "status",
+        "ownerUid",
+        "defaultRegion",
+        "monthlyOrderQuota",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantInvite": {
+      "title": "TenantInvite",
+      "description": "Single-use invitation token to join a tenant workspace with an assigned RBAC role.",
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "tenantSlug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "tenantOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["manager", "operator", "viewer"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "used", "revoked"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "usedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "inviteCode",
+        "tenantId",
+        "tenantName",
+        "tenantSlug",
+        "tenantOwnerUid",
+        "role",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Authoritative tenant RBAC membership record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "operator", "viewer"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "inviteCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "tenantId", "displayName", "email", "role", "status", "joinedAt", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Cloud fulfillment center or warehouse facility scoped to a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "cutoffTime": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "totalCapacity": {
+          "type": "number"
+        },
+        "occupiedUnits": {
+          "type": "number"
+        },
+        "activeZones": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Online", "Maintenance", "At Capacity"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "code",
+        "name",
+        "region",
+        "address",
+        "cutoffTime",
+        "totalCapacity",
+        "occupiedUnits",
+        "activeZones",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WarehouseBin": {
+      "title": "WarehouseBin",
+      "description": "Storage rack, zone, aisle, and bin location inside a warehouse.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "warehouseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "warehouseCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "zone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "aisle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "binCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "binType": {
+          "type": "string",
+          "enum": ["Pallet", "Shelf", "Cold", "Bulk"]
+        },
+        "maxUnits": {
+          "type": "number"
+        },
+        "currentUnits": {
+          "type": "number"
+        },
+        "primarySku": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Available", "Occupied", "Locked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "warehouseId",
+        "warehouseCode",
+        "zone",
+        "aisle",
+        "binCode",
+        "binType",
+        "maxUnits",
+        "currentUnits",
+        "primarySku",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Tenant SKU master record with real-time stock quantities and bin assignment.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "warehouseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "warehouseCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "primaryBin": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "weightLbs": {
+          "type": "number"
+        },
+        "onHand": {
+          "type": "number"
+        },
+        "reserved": {
+          "type": "number"
+        },
+        "reorderPoint": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "sku",
+        "title",
+        "barcode",
+        "category",
+        "imageUrl",
+        "warehouseId",
+        "warehouseCode",
+        "primaryBin",
+        "unitCost",
+        "unitPrice",
+        "weightLbs",
+        "onHand",
+        "reserved",
+        "reorderPoint",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FulfillmentOrder": {
+      "title": "FulfillmentOrder",
+      "description": "Outbound fulfillment order progressing through Unallocated, Picking, Packed, and Shipped stages.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "shippingCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "shippingCountry": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["Shopify", "Amazon", "B2B EDI", "Manual", "API Webhook"]
+        },
+        "warehouseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "warehouseCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["Unallocated", "Picking", "Packed", "Shipped"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Standard", "Express", "SLA Critical"]
+        },
+        "carrier": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "trackingNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "itemsSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "lineItems": {
+          "type": "array"
+        },
+        "returnStatus": {
+          "type": "string",
+          "enum": ["None", "Partial", "Returned"]
+        },
+        "totalUnits": {
+          "type": "number"
+        },
+        "totalValue": {
+          "type": "number"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "orderNumber",
+        "customerName",
+        "shippingCity",
+        "shippingCountry",
+        "channel",
+        "warehouseId",
+        "warehouseCode",
+        "stage",
+        "priority",
+        "carrier",
+        "trackingNumber",
+        "itemsSummary",
+        "totalUnits",
+        "totalValue",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InboundPO": {
+      "title": "InboundPO",
+      "description": "Inbound ASN or Purchase Order dock receiving schedule.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "poNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "supplierName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "warehouseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "warehouseCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "expectedDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "itemsSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "targetSku": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "targetBin": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "totalUnits": {
+          "type": "number"
+        },
+        "receivedUnits": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Expected", "Receiving", "Completed"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "poNumber",
+        "supplierName",
+        "warehouseId",
+        "warehouseCode",
+        "expectedDate",
+        "itemsSummary",
+        "totalUnits",
+        "receivedUnits",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable operational audit log entry inside a tenant workspace.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "actionType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["Tenant", "Member", "Warehouse", "Bin", "Inventory", "Order", "InboundPO", "Return", "Transfer", "Integration"]
+        },
+        "entityLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tenantId", "actorUid", "actorName", "actionType", "entityType", "entityLabel", "details", "createdAt"]
+    },
+    "ReturnRequest": {
+      "title": "ReturnRequest",
+      "description": "Customer RMA return record with optional restocking into tenant warehouse inventory.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rmaNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "warehouseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "quantity": { "type": "number" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "condition": { "type": "string", "enum": ["Restockable", "Damaged"] },
+        "restocked": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Requested", "Inspected", "Completed"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "rmaNumber",
+        "orderId",
+        "orderNumber",
+        "customerName",
+        "sku",
+        "warehouseId",
+        "quantity",
+        "reason",
+        "condition",
+        "restocked",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockTransfer": {
+      "title": "StockTransfer",
+      "description": "Inter-warehouse stock movement log inside a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "transferNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "productTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "fromWarehouseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromWarehouseCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "toWarehouseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toWarehouseCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "toBinCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "quantity": { "type": "number" },
+        "status": { "type": "string", "enum": ["Completed", "In Transit"] },
+        "notes": { "type": "string", "maxLength": 200 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "transferNumber",
+        "sku",
+        "productTitle",
+        "fromWarehouseId",
+        "fromWarehouseCode",
+        "toWarehouseId",
+        "toWarehouseCode",
+        "toBinCode",
+        "quantity",
+        "status",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantIntegration": {
+      "title": "TenantIntegration",
+      "description": "Storefront and webhook integration connector scoped to a tenant workspace.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["Shopify", "Salla", "Zid", "WooCommerce", "Custom Webhook"] },
+        "storeName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "storeUrl": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "webhookUrl": { "type": "string", "minLength": 8, "maxLength": 240 },
+        "webhookSecret": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "autoSyncOrders": { "type": "boolean" },
+        "autoDeductStock": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Connected", "Paused"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "provider",
+        "storeName",
+        "storeUrl",
+        "webhookUrl",
+        "webhookSecret",
+        "autoSyncOrders",
+        "autoDeductStock",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Platform super-admin grants."
+    },
+    "/platformStaff/{staffId}": {
+      "schema": { "$ref": "#/entities/PlatformStaff" },
+      "description": "Platform owner portal staff invitations and active email-based access."
+    },
+    "/platformMeta/directory": {
+      "schema": { "$ref": "#/entities/PlatformDirectory" },
+      "description": "Platform directory index for authorized owner portal staff."
+    },
+    "/platformMeta/publicConfig": {
+      "schema": { "$ref": "#/entities/PlatformPublicConfig" },
+      "description": "Publicly readable platform pricing, domains, and enabled gateway flags."
+    },
+    "/platformMeta/gatewaySettings": {
+      "schema": { "$ref": "#/entities/PlatformGatewaySettings" },
+      "description": "Owner-only payment gateway API keys and bank instructions."
+    },
+    "/platformInvoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/PlatformInvoice" },
+      "description": "Tenant subscription invoices managed in the Owner Portal billing dashboard."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and active workspace preference."
+    },
+    "/users/{uid}/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/UserTenantMembership" },
+      "description": "User-scoped list of tenant workspaces the user can access."
+    },
+    "/tenantInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TenantInvite" },
+      "description": "Single-use tenant invitation codes for secure team onboarding."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Multi-tenant WMS organization workspace root documents."
+    },
+    "/tenants/{tenantId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Authoritative tenant RBAC membership records."
+    },
+    "/tenants/{tenantId}/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Tenant-scoped fulfillment warehouses."
+    },
+    "/tenants/{tenantId}/bins/{binId}": {
+      "schema": { "$ref": "#/entities/WarehouseBin" },
+      "description": "Tenant-scoped warehouse bin and rack locations."
+    },
+    "/tenants/{tenantId}/inventory/{skuId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Tenant-scoped SKU catalog and stock ledger."
+    },
+    "/tenants/{tenantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/FulfillmentOrder" },
+      "description": "Tenant-scoped outbound fulfillment orders."
+    },
+    "/tenants/{tenantId}/inboundPos/{poId}": {
+      "schema": { "$ref": "#/entities/InboundPO" },
+      "description": "Tenant-scoped inbound purchase orders and ASN receiving."
+    },
+    "/tenants/{tenantId}/returns/{returnId}": {
+      "schema": { "$ref": "#/entities/ReturnRequest" },
+      "description": "Tenant-scoped customer RMA return requests and restock logs."
+    },
+    "/tenants/{tenantId}/transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/StockTransfer" },
+      "description": "Tenant-scoped inter-warehouse stock transfer records."
+    },
+    "/tenants/{tenantId}/integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/TenantIntegration" },
+      "description": "Tenant-scoped ecommerce store and webhook integrations."
+    },
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit logs per tenant."
+    }
+  }
+}
