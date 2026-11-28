@@ -39,7 +39,28 @@ export type AuditEntityType =
   | 'InboundPO'
   | 'Return'
   | 'Transfer'
-  | 'Integration';
+  | 'Integration'
+  | 'ApiKey'
+  | 'Shipment'
+  | 'Hold'
+  | 'Support'
+  | 'Rule';
+
+export type ManifestStatus = 'Scanning' | 'Handed Over';
+export type HoldCategory = 'Fraud' | 'Address' | 'Cancelled' | 'Payment' | 'Damage' | 'CS Request';
+export type HoldStatus = 'Active' | 'Released';
+export type SupportCategory =
+  | 'Lost in Transit'
+  | 'Damaged'
+  | 'Wrong Item'
+  | 'Late Delivery'
+  | 'Address Hold'
+  | 'Refund / Reship';
+export type SupportPriority = 'Normal' | 'High' | 'Urgent';
+export type SupportStatus = 'Open' | 'Investigating' | 'Waiting Carrier' | 'Resolved' | 'Closed';
+export type SupportResolution = 'None' | 'Put On Hold' | 'Reshipped' | 'Refunded' | 'Carrier Claim';
+export type RuleConditionField = 'country' | 'channel' | 'priority' | 'minValue' | 'minUnits';
+export type RuleActionType = 'assign_carrier' | 'assign_warehouse' | 'require_signature' | 'auto_hold';
 
 export interface AdminGrant {
   uid: string;
@@ -90,9 +111,11 @@ export interface PlatformInvoice {
 export type NavSection =
   | 'overview'
   | 'orders'
+  | 'shipments'
   | 'inventory'
   | 'warehouses'
   | 'inbound'
+  | 'support'
   | 'team'
   | 'settings'
   | 'platform-admin';
@@ -123,6 +146,9 @@ export const BLUEPRINT_LIMITS = {
   maxBarcodeLength: 64,
   maxCategoryLength: 48,
   maxImageUrlLength: 300,
+  maxImageFileNameLength: 160,
+  maxLocationLength: 120,
+  maxPartyNameLength: 100,
   maxOrderNumberLength: 40,
   maxCustomerNameLength: 100,
   maxCityLength: 80,
@@ -133,6 +159,10 @@ export const BLUEPRINT_LIMITS = {
   maxDetailsLength: 300,
   maxInvoiceNumberLength: 40,
   maxBillingPeriodLength: 32,
+  maxSignatureLength: 35000,
+  maxHoldReasonLength: 240,
+  maxTicketSubjectLength: 140,
+  maxRuleNameLength: 80,
 } as const;
 
 export interface UserProfile {
@@ -235,6 +265,8 @@ export interface InventoryItem {
   barcode: string;
   category: string;
   imageUrl: string;
+  imageFileName?: string;
+  location?: string;
   warehouseId: string;
   warehouseCode: string;
   primaryBin: string;
@@ -280,15 +312,28 @@ export interface FulfillmentOrder {
   updatedAt: Timestamp;
 }
 
+export interface InboundLineItem {
+  sku: string;
+  title: string;
+  barcode?: string;
+  quantity: number;
+  receivedQty: number;
+  targetBin?: string;
+  location?: string;
+}
+
 export interface InboundPO {
   id: string;
   tenantId: string;
   poNumber: string;
   supplierName: string;
+  fromParty?: string;
+  toParty?: string;
   warehouseId: string;
   warehouseCode: string;
   expectedDate: string;
   itemsSummary: string;
+  lineItems?: InboundLineItem[];
   targetSku?: string;
   targetBin?: string;
   totalUnits: number;
@@ -348,6 +393,29 @@ export interface TenantIntegration {
   autoSyncOrders: boolean;
   autoDeductStock: boolean;
   status: 'Connected' | 'Paused';
+  createdByUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type ApiKeyScope =
+  | 'inventory:read'
+  | 'inventory:write'
+  | 'orders:read'
+  | 'orders:write'
+  | 'inbound:write'
+  | 'webhooks:receive';
+
+export interface TenantApiKey {
+  id: string;
+  tenantId: string;
+  name: string;
+  brandName: string;
+  keyPrefix: string;
+  keyHash: string;
+  scopes: ApiKeyScope[];
+  webhookCallbackUrl?: string;
+  status: 'Active' | 'Revoked';
   createdByUid: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -414,6 +482,119 @@ export interface PlatformDataUsageReport {
   quotaLimitBytes: number;
   collections: CollectionStorageMetric[];
   tenants: TenantStorageBreakdown[];
+}
+
+export interface ManifestScannedItem {
+  trackingNumber: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  city: string;
+  units: number;
+  weightLbs: number;
+  scannedAtIso: string;
+}
+
+export interface ManifestBlockedAttempt {
+  trackingNumber: string;
+  holdCategory: HoldCategory;
+  holdReason: string;
+  attemptedAtIso: string;
+}
+
+export interface ShipmentManifest {
+  id: string;
+  tenantId: string;
+  manifestNumber: string;
+  scanDate: string; // YYYY-MM-DD
+  carrierCompany: string;
+  courierRepName: string;
+  courierRepPhone: string;
+  signatureDataUrl: string;
+  status: ManifestStatus;
+  scannedItems: ManifestScannedItem[];
+  blockedAttempts: ManifestBlockedAttempt[];
+  totalPackages: number;
+  handedOverAtIso: string;
+  createdByUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface ShipmentHoldEntry {
+  id: string;
+  tenantId: string;
+  trackingNumber: string;
+  orderId: string;
+  orderNumber: string;
+  category: HoldCategory;
+  reason: string;
+  status: HoldStatus;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface SupportTicketNote {
+  authorName: string;
+  text: string;
+  createdAtIso: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  tenantId: string;
+  ticketNumber: string;
+  orderId: string;
+  orderNumber: string;
+  trackingNumber: string;
+  customerName: string;
+  customerContact: string;
+  category: SupportCategory;
+  priority: SupportPriority;
+  status: SupportStatus;
+  resolution: SupportResolution;
+  subject: string;
+  notes: SupportTicketNote[];
+  createdByUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface FulfillmentRule {
+  id: string;
+  tenantId: string;
+  name: string;
+  enabled: boolean;
+  conditionField: RuleConditionField;
+  conditionValue: string;
+  actionType: RuleActionType;
+  actionValue: string;
+  createdByUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface DomainDnsDiagnostic {
+  hostname: string;
+  checkedAtIso: string;
+  aRecords: string[];
+  cnameRecords: string[];
+  dnsStatus: 'Resolved' | 'NXDOMAIN / Missing' | 'Lookup Error';
+  httpReachable: boolean;
+  httpLatencyMs: number;
+  httpNote: string;
+}
+
+export interface WebhookDispatchDiagnostic {
+  url: string;
+  sentAtIso: string;
+  signatureHeader: string;
+  delivered: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  responsePreview: string;
 }
 
 export interface AuditLog {

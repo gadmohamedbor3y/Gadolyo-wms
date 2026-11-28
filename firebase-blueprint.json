@@ -750,6 +750,14 @@
           "type": "string",
           "maxLength": 300
         },
+        "imageFileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
         "warehouseId": {
           "type": "string",
           "minLength": 1,
@@ -946,6 +954,14 @@
           "minLength": 2,
           "maxLength": 100
         },
+        "fromParty": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "toParty": {
+          "type": "string",
+          "maxLength": 100
+        },
         "warehouseId": {
           "type": "string",
           "minLength": 1,
@@ -965,6 +981,9 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 200
+        },
+        "lineItems": {
+          "type": "array"
         },
         "targetSku": {
           "type": "string",
@@ -1041,7 +1060,7 @@
         },
         "entityType": {
           "type": "string",
-          "enum": ["Tenant", "Member", "Warehouse", "Bin", "Inventory", "Order", "InboundPO", "Return", "Transfer", "Integration"]
+          "enum": ["Tenant", "Member", "Warehouse", "Bin", "Inventory", "Order", "InboundPO", "Return", "Transfer", "Integration", "ApiKey", "Shipment", "Hold", "Support", "Rule"]
         },
         "entityLabel": {
           "type": "string",
@@ -1170,6 +1189,176 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TenantApiKey": {
+      "title": "TenantApiKey",
+      "description": "Hashed scoped API key for external brand integrations, ERPs, and webhooks.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "brandName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "keyPrefix": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "keyHash": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "scopes": { "type": "array" },
+        "webhookCallbackUrl": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["Active", "Revoked"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "name",
+        "brandName",
+        "keyPrefix",
+        "keyHash",
+        "scopes",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShipmentManifest": {
+      "title": "ShipmentManifest",
+      "description": "Daily courier dispatch manifest storing scanned tracking numbers, blocked hold attempts, carrier company, representative details, and digital signature.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "manifestNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "scanDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "carrierCompany": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "courierRepName": { "type": "string", "maxLength": 100 },
+        "courierRepPhone": { "type": "string", "maxLength": 40 },
+        "signatureDataUrl": { "type": "string", "maxLength": 35000 },
+        "status": { "type": "string", "enum": ["Scanning", "Handed Over"] },
+        "scannedItems": { "type": "array" },
+        "blockedAttempts": { "type": "array" },
+        "totalPackages": { "type": "number" },
+        "handedOverAtIso": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "manifestNumber",
+        "scanDate",
+        "carrierCompany",
+        "courierRepName",
+        "courierRepPhone",
+        "signatureDataUrl",
+        "status",
+        "scannedItems",
+        "blockedAttempts",
+        "totalPackages",
+        "handedOverAtIso",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShipmentHoldEntry": {
+      "title": "ShipmentHoldEntry",
+      "description": "Tracking numbers or order numbers placed on dispatch Hold List to block accidental carrier handover.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackingNumber": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["Fraud", "Address", "Cancelled", "Payment", "Damage", "CS Request"] },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["Active", "Released"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "trackingNumber",
+        "orderId",
+        "orderNumber",
+        "category",
+        "reason",
+        "status",
+        "createdByUid",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer service claim, delivery exception, and reship/hold resolution ticket linked to fulfillment orders.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ticketNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "trackingNumber": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerContact": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Lost in Transit", "Damaged", "Wrong Item", "Late Delivery", "Address Hold", "Refund / Reship"] },
+        "priority": { "type": "string", "enum": ["Normal", "High", "Urgent"] },
+        "status": { "type": "string", "enum": ["Open", "Investigating", "Waiting Carrier", "Resolved", "Closed"] },
+        "resolution": { "type": "string", "enum": ["None", "Put On Hold", "Reshipped", "Refunded", "Carrier Claim"] },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "notes": { "type": "array" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "ticketNumber",
+        "orderId",
+        "orderNumber",
+        "trackingNumber",
+        "customerName",
+        "customerContact",
+        "category",
+        "priority",
+        "status",
+        "resolution",
+        "subject",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FulfillmentRule": {
+      "title": "FulfillmentRule",
+      "description": "Automated fulfillment routing, carrier selection, signature requirement, and auto-hold rule.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "enabled": { "type": "boolean" },
+        "conditionField": { "type": "string", "enum": ["country", "channel", "priority", "minValue", "minUnits"] },
+        "conditionValue": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actionType": { "type": "string", "enum": ["assign_carrier", "assign_warehouse", "require_signature", "auto_hold"] },
+        "actionValue": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tenantId",
+        "name",
+        "enabled",
+        "conditionField",
+        "conditionValue",
+        "actionType",
+        "actionValue",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1248,6 +1437,26 @@
     "/tenants/{tenantId}/integrations/{integrationId}": {
       "schema": { "$ref": "#/entities/TenantIntegration" },
       "description": "Tenant-scoped ecommerce store and webhook integrations."
+    },
+    "/tenants/{tenantId}/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/TenantApiKey" },
+      "description": "Tenant-scoped hashed API keys for external brand connections."
+    },
+    "/tenants/{tenantId}/shipmentManifests/{manifestId}": {
+      "schema": { "$ref": "#/entities/ShipmentManifest" },
+      "description": "Tenant-scoped daily courier dispatch manifests with scanned tracking numbers and rep signature."
+    },
+    "/tenants/{tenantId}/holdItems/{holdId}": {
+      "schema": { "$ref": "#/entities/ShipmentHoldEntry" },
+      "description": "Tenant-scoped dispatch hold list blocking held tracking numbers from shipping."
+    },
+    "/tenants/{tenantId}/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Tenant-scoped customer service claims and delivery issue tickets."
+    },
+    "/tenants/{tenantId}/automationRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/FulfillmentRule" },
+      "description": "Tenant-scoped fulfillment automation routing and hold rules."
     },
     "/tenants/{tenantId}/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

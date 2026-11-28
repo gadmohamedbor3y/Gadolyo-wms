@@ -32,9 +32,11 @@ export function TopHeader({
   const navTitles: Record<NavSection, string> = {
     overview: t.navOverview,
     orders: t.navOrders,
+    shipments: t.navShipments,
     inventory: t.navInventory,
     warehouses: t.navWarehouses,
     inbound: t.navInbound,
+    support: t.navSupport,
     team: t.navTeam,
     settings: t.navSettings,
     'platform-admin': t.navPlatformAdmin,

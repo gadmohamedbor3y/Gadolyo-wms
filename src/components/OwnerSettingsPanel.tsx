@@ -1,29 +1,37 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  Activity,
   Check,
+  CheckCircle2,
   Copy,
   CreditCard,
   Globe2,
   KeyRound,
   Plus,
   Save,
+  Send,
   Settings2,
   ShieldCheck,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   DEFAULT_PUBLIC_CONFIG,
+  dispatchSignedWebhookTest,
   fetchPlatformGatewaySettings,
   savePlatformGatewaySettings,
   savePlatformPublicConfig,
+  verifyDomainDnsLive,
 } from '../services/wmsService';
 import type {
+  DomainDnsDiagnostic,
   GatewayCode,
   Language,
   PlatformCurrency,
   PlatformGatewaySettings,
   PlatformPublicConfig,
+  WebhookDispatchDiagnostic,
 } from '../types/wms';
 
 interface OwnerSettingsPanelProps {
@@ -83,6 +91,18 @@ export function OwnerSettingsPanel({
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Real Live DNS & Gateway Diagnostics State
+  const [dnsLoading, setDnsLoading] = useState(false);
+  const [dnsResults, setDnsResults] = useState<DomainDnsDiagnostic[]>([]);
+  const [gwTesting, setGwTesting] = useState(false);
+  const [gwDiagnostics, setGwDiagnostics] = useState<
+    Array<{ provider: string; ok: boolean; latencyMs: number; detail: string }>
+  >([]);
+  const [webhookTestUrl, setWebhookTestUrl] = useState('https://httpbin.org/post');
+  const [webhookTestSecret, setWebhookTestSecret] = useState('gdl_whsec_live_test');
+  const [webhookTesting, setWebhookTesting] = useState(false);
+  const [webhookResult, setWebhookResult] = useState<WebhookDispatchDiagnostic | null>(null);
 
   useEffect(() => {
     setAppDomain(publicConfig.appDomain);
@@ -209,6 +229,111 @@ export function OwnerSettingsPanel({
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save platform settings.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleVerifyDomainsLive() {
+    setDnsLoading(true);
+    try {
+      const hosts = Array.from(
+        new Set(
+          [landingDomain, appDomain, adminDomain]
+            .map((d) => d.trim().replace(/^https?:\/\//i, '').split('/')[0])
+            .filter(Boolean)
+        )
+      );
+      const results = await Promise.all(hosts.map((h) => verifyDomainDnsLive(h)));
+      setDnsResults(results);
+    } finally {
+      setDnsLoading(false);
+    }
+  }
+
+  async function handleRunGatewayDiagnostics() {
+    setGwTesting(true);
+    const checks: Array<{ provider: string; ok: boolean; latencyMs: number; detail: string }> = [];
+
+    const probeEndpoint = async (url: string): Promise<{ reachable: boolean; ms: number }> => {
+      const t0 = performance.now();
+      try {
+        await fetch(url, { mode: 'no-cors', cache: 'no-store' });
+        return { reachable: true, ms: Math.round(performance.now() - t0) };
+      } catch {
+        return { reachable: false, ms: Math.round(performance.now() - t0) };
+      }
+    };
+
+    const [stripeProbe, paymobProbe, tapProbe] = await Promise.all([
+      probeEndpoint('https://js.stripe.com/v3/'),
+      probeEndpoint('https://accept.paymob.com/api/auth/tokens'),
+      probeEndpoint('https://api.tap.company/v2/charges'),
+    ]);
+
+    const stripePrefixValid =
+      gw.stripeMode === 'live'
+        ? gw.stripePublishableKey.trim().startsWith('pk_live_')
+        : gw.stripePublishableKey.trim().startsWith('pk_test_');
+    checks.push({
+      provider: 'Stripe',
+      ok: gw.stripeEnabled && stripePrefixValid && stripeProbe.reachable,
+      latencyMs: stripeProbe.ms,
+      detail: !gw.stripeEnabled
+        ? 'Gateway disabled in settings.'
+        : !stripePrefixValid
+          ? `Publishable key should start with ${gw.stripeMode === 'live' ? 'pk_live_' : 'pk_test_'}.`
+          : `Key format valid (${gw.stripeMode}) · js.stripe.com reachable (${stripeProbe.ms}ms).`,
+    });
+
+    const paymobValid = Boolean(gw.paymobIntegrationId.trim() && gw.paymobIframeId.trim());
+    checks.push({
+      provider: 'Paymob',
+      ok: gw.paymobEnabled && paymobValid && paymobProbe.reachable,
+      latencyMs: paymobProbe.ms,
+      detail: !gw.paymobEnabled
+        ? 'Gateway disabled in settings.'
+        : !paymobValid
+          ? 'Integration ID and iFrame ID are required.'
+          : `Integration #${gw.paymobIntegrationId} configured · accept.paymob.com reachable (${paymobProbe.ms}ms).`,
+    });
+
+    const tapValid = gw.tapPublishableKey.trim().startsWith('pk_');
+    checks.push({
+      provider: 'Tap Payments',
+      ok: gw.tapEnabled && tapValid && tapProbe.reachable,
+      latencyMs: tapProbe.ms,
+      detail: !gw.tapEnabled
+        ? 'Gateway disabled in settings.'
+        : !tapValid
+          ? 'Tap publishable key must start with pk_.'
+          : `Tap key configured · api.tap.company reachable (${tapProbe.ms}ms).`,
+    });
+
+    setGwDiagnostics(checks);
+    setGwTesting(false);
+  }
+
+  async function handleTestWebhookPing() {
+    if (!webhookTestUrl.trim()) return;
+    setWebhookTesting(true);
+    try {
+      const res = await dispatchSignedWebhookTest({
+        url: webhookTestUrl.trim(),
+        secret: webhookTestSecret.trim(),
+        payload: {
+          event: 'platform.billing.diagnostic_ping',
+          appDomain,
+          landingDomain,
+          enabledGateways: [
+            gw.stripeEnabled && 'Stripe',
+            gw.paymobEnabled && 'Paymob',
+            gw.tapEnabled && 'Tap',
+            gw.bankTransferEnabled && 'Invoice',
+          ].filter(Boolean),
+        },
+      });
+      setWebhookResult(res);
+    } finally {
+      setWebhookTesting(false);
     }
   }
 
@@ -467,6 +592,94 @@ export function OwnerSettingsPanel({
             </div>
           </div>
         )}
+
+        {/* Live Payment Gateway Health & Signed Webhook Tester */}
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-emerald-500" />
+                Live Gateway Connectivity & Signed Webhook Tester
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Verify real key formats, live provider endpoint reachability, and dispatch an HMAC-SHA256 signed webhook test.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={gwTesting}
+              onClick={() => void handleRunGatewayDiagnostics()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              {gwTesting ? 'Testing Gateways...' : 'Run Live Gateway Check'}
+            </button>
+          </div>
+
+          {gwDiagnostics.length > 0 && (
+            <div className="grid sm:grid-cols-3 gap-2.5">
+              {gwDiagnostics.map((d) => (
+                <div
+                  key={d.provider}
+                  className={`p-3 rounded-lg border text-xs ${
+                    d.ok
+                      ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                      : 'border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>{d.provider}</span>
+                    <span className="font-mono text-[11px]">{d.latencyMs}ms</span>
+                  </div>
+                  <p className="text-[11px] mt-1 opacity-90">{d.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="grid sm:grid-cols-12 gap-2 items-center">
+              <input
+                type="url"
+                value={webhookTestUrl}
+                onChange={(e) => setWebhookTestUrl(e.target.value)}
+                placeholder="https://your-billing-handler.example.com/webhooks/billing"
+                className="sm:col-span-6 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              />
+              <input
+                type="text"
+                value={webhookTestSecret}
+                onChange={(e) => setWebhookTestSecret(e.target.value)}
+                placeholder="HMAC Signing Secret"
+                className="sm:col-span-3 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+              />
+              <button
+                type="button"
+                disabled={webhookTesting || !webhookTestUrl.trim()}
+                onClick={() => void handleTestWebhookPing()}
+                className="sm:col-span-3 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-40"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {webhookTesting ? 'Sending...' : 'Send Signed Webhook'}
+              </button>
+            </div>
+            {webhookResult && (
+              <div className="rounded-md bg-slate-900 text-slate-100 p-2.5 text-[11px] font-mono space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Status:{' '}
+                    <strong className={webhookResult.delivered ? 'text-emerald-400' : 'text-rose-400'}>
+                      {webhookResult.httpStatus ? `HTTP ${webhookResult.httpStatus}` : 'Network / CORS Error'}
+                    </strong>{' '}
+                    ({webhookResult.latencyMs}ms)
+                  </span>
+                  <span className="truncate max-w-xs text-slate-400">{webhookResult.signatureHeader}</span>
+                </div>
+                <div className="text-slate-300 truncate">{webhookResult.responsePreview}</div>
+              </div>
+            )}
+          </div>
+        </div>
       </section>
 
       {/* 2. Custom Domains & Subdomain Routing */}
@@ -596,13 +809,52 @@ export function OwnerSettingsPanel({
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-slate-500 dark:text-slate-400">Firebase Authorized Domain:</div>
-              <div className="font-mono text-slate-700 dark:text-slate-300 truncate">
-                {landingDomain.split('/')[0]}
-              </div>
+              <div className="text-slate-500 dark:text-slate-400">Live DNS & TLS Diagnostic:</div>
+              <button
+                type="button"
+                disabled={dnsLoading}
+                onClick={() => void handleVerifyDomainsLive()}
+                className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                {dnsLoading ? 'Querying DNS...' : 'Verify Live DNS & HTTPS'}
+              </button>
             </div>
           </div>
         </div>
+
+        {dnsResults.length > 0 && (
+          <div className="space-y-2 pt-2">
+            <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+              Live Google DNS-over-HTTPS Lookup Results
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {dnsResults.map((res) => (
+                <div
+                  key={res.hostname}
+                  className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 font-mono font-semibold">
+                    <span className="truncate text-slate-900 dark:text-white">{res.hostname}</span>
+                    {res.dnsStatus === 'Resolved' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                    )}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                    DNS: <strong>{res.dnsStatus}</strong>
+                    {res.aRecords.length > 0 ? ` · A: ${res.aRecords.join(', ')}` : ''}
+                    {res.cnameRecords.length > 0 ? ` · CNAME: ${res.cnameRecords.join(', ')}` : ''}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    HTTPS: {res.httpReachable ? `Reachable (${res.httpLatencyMs}ms)` : res.httpNote}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 3. Plans Pricing, Quotas, Platform Controls & Custom Add-ons */}

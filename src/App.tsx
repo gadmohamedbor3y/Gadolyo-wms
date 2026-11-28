@@ -28,6 +28,7 @@ import {
 import type {
   AuditLog,
   FulfillmentOrder,
+  FulfillmentRule,
   InboundPO,
   InventoryItem,
   Language,
@@ -37,8 +38,12 @@ import type {
   PlatformPublicConfig,
   PlatformStaff,
   ReturnRequest,
+  ShipmentHoldEntry,
+  ShipmentManifest,
   StockTransfer,
+  SupportTicket,
   Tenant,
+  TenantApiKey,
   TenantIntegration,
   TenantInvite,
   TenantMember,
@@ -141,6 +146,11 @@ function CloudWmsApp() {
   const [returnsList, setReturnsList] = useState<ReturnRequest[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [integrations, setIntegrations] = useState<TenantIntegration[]>([]);
+  const [apiKeys, setApiKeys] = useState<TenantApiKey[]>([]);
+  const [manifests, setManifests] = useState<ShipmentManifest[]>([]);
+  const [holdItems, setHoldItems] = useState<ShipmentHoldEntry[]>([]);
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [automationRules, setAutomationRules] = useState<FulfillmentRule[]>([]);
   const [members, setMembers] = useState<TenantMember[]>([]);
   const [invites, setInvites] = useState<TenantInvite[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -227,6 +237,11 @@ function CloudWmsApp() {
         setReturnsList([]);
         setTransfers([]);
         setIntegrations([]);
+        setApiKeys([]);
+        setManifests([]);
+        setHoldItems([]);
+        setSupportTickets([]);
+        setAutomationRules([]);
         setAdminLandingApplied(false);
       }
     });
@@ -393,6 +408,11 @@ function CloudWmsApp() {
       setReturnsList([]);
       setTransfers([]);
       setIntegrations([]);
+      setApiKeys([]);
+      setManifests([]);
+      setHoldItems([]);
+      setSupportTickets([]);
+      setAutomationRules([]);
       setMembers([]);
       setInvites([]);
       setAuditLogs([]);
@@ -426,6 +446,11 @@ function CloudWmsApp() {
       setReturnsList([]);
       setTransfers([]);
       setIntegrations([]);
+      setApiKeys([]);
+      setManifests([]);
+      setHoldItems([]);
+      setSupportTickets([]);
+      setAutomationRules([]);
       setMembers([]);
       setInvites([]);
       setAuditLogs([]);
@@ -532,6 +557,58 @@ function CloudWmsApp() {
       )
     );
 
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'tenants', tid, 'shipmentManifests'), where('tenantId', '==', tid)),
+        (snap) =>
+          setManifests(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<ShipmentManifest, 'id'>) }))
+              .sort(byCreatedDesc)
+          ),
+        () => setManifests([])
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'tenants', tid, 'holdItems'), where('tenantId', '==', tid)),
+        (snap) =>
+          setHoldItems(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<ShipmentHoldEntry, 'id'>) }))
+              .sort(byCreatedDesc)
+          ),
+        () => setHoldItems([])
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'tenants', tid, 'supportTickets'), where('tenantId', '==', tid)),
+        (snap) =>
+          setSupportTickets(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }))
+              .sort(byCreatedDesc)
+          ),
+        () => setSupportTickets([])
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'tenants', tid, 'automationRules'), where('tenantId', '==', tid)),
+        (snap) =>
+          setAutomationRules(
+            snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<FulfillmentRule, 'id'>) }))
+              .sort(byCreatedDesc)
+          ),
+        () => setAutomationRules([])
+      )
+    );
+
     const directRole = memberships.find((m) => m.tenantId === tid)?.role;
     const isTenantManager = isPrimaryOwner || directRole === 'owner' || directRole === 'manager';
     if (isTenantManager) {
@@ -547,8 +624,21 @@ function CloudWmsApp() {
           () => setIntegrations([])
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'tenants', tid, 'apiKeys'), where('tenantId', '==', tid)),
+          (snap) =>
+            setApiKeys(
+              snap.docs
+                .map((d) => ({ id: d.id, ...(d.data() as Omit<TenantApiKey, 'id'>) }))
+                .sort(byCreatedDesc)
+            ),
+          () => setApiKeys([])
+        )
+      );
     } else {
       setIntegrations([]);
+      setApiKeys([]);
     }
 
     const ownerRole = directRole === 'owner';
@@ -673,6 +763,10 @@ function CloudWmsApp() {
               }
             : undefined
         }
+        onClientLogin={() => {
+          setShowCreateOrJoin(false);
+          setPortalSurface('client');
+        }}
         onOpenAdminDashboard={() => {
           setShowCreateOrJoin(false);
           setPortalSurface('owner');
@@ -844,21 +938,33 @@ function CloudWmsApp() {
             />
           )}
 
-          {activeNav === 'orders' && (
+          {(activeNav === 'orders' || activeNav === 'shipments' || activeNav === 'support') && (
             <OrdersFulfillmentView
-              key={activeTenant.tenantId}
+              key={`${activeTenant.tenantId}-${activeNav}`}
               lang={lang}
               tenantId={activeTenant.tenantId}
               tenantName={activeTenant.name}
               actorUid={user.uid}
               actorName={actorName}
+              role={activeRole || 'viewer'}
               canOperate={canOperate}
               canDelete={canOwn}
               orders={orders}
               warehouses={warehouses}
               inventory={inventory}
               returnsList={returnsList}
+              manifests={manifests}
+              holdItems={holdItems}
+              supportTickets={supportTickets}
+              automationRules={automationRules}
               searchQuery={searchQuery}
+              initialSubView={
+                activeNav === 'shipments'
+                  ? 'shipments'
+                  : activeNav === 'support'
+                    ? 'support'
+                    : 'orders'
+              }
             />
           )}
 
@@ -939,6 +1045,7 @@ function CloudWmsApp() {
               canManage={canManage}
               auditLogs={auditLogs}
               integrations={integrations}
+              apiKeys={apiKeys}
               warehouses={warehouses}
               inventory={inventory}
               publicConfig={publicConfig}

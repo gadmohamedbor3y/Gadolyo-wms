@@ -17,17 +17,25 @@ import {
   BLUEPRINT_LIMITS,
   PLAN_MONTHLY_PRICE_USD,
   type AdminGrant,
+  type ApiKeyScope,
   type AuditEntityType,
   type AuditLog,
   type BinStatus,
   type BinType,
   type CollectionStorageMetric,
+  type DomainDnsDiagnostic,
+  type FulfillmentOrder,
+  type FulfillmentRule,
   type GatewayCode,
+  type HoldCategory,
+  type InboundLineItem,
   type InboundStatus,
   type IntegrationProvider,
   type InventoryItem,
   type InviteRole,
   type InvoiceStatus,
+  type ManifestBlockedAttempt,
+  type ManifestScannedItem,
   type MemberStatus,
   type OrderChannel,
   type OrderLineItem,
@@ -45,7 +53,18 @@ import {
   type PlatformStaffStatus,
   type ReturnCondition,
   type ReturnStatus,
+  type RuleActionType,
+  type RuleConditionField,
+  type ShipmentHoldEntry,
+  type ShipmentManifest,
+  type SupportCategory,
+  type SupportPriority,
+  type SupportResolution,
+  type SupportStatus,
+  type SupportTicket,
+  type SupportTicketNote,
   type Tenant,
+  type TenantApiKey,
   type TenantIntegration,
   type TenantInvite,
   type TenantPlan,
@@ -55,6 +74,7 @@ import {
   type Warehouse,
   type WarehouseBin,
   type WarehouseStatus,
+  type WebhookDispatchDiagnostic,
 } from '../types/wms';
 
 export const DEFAULT_PUBLIC_CONFIG: PlatformPublicConfig = {
@@ -1477,6 +1497,8 @@ export async function createInventoryItem(params: {
   barcode: string;
   category: string;
   imageUrl: string;
+  imageFileName?: string;
+  location?: string;
   warehouseId: string;
   warehouseCode: string;
   primaryBin: string;
@@ -1491,26 +1513,34 @@ export async function createInventoryItem(params: {
   const id = makeId('sku');
   const path = `tenants/${params.tenantId}/inventory/${id}`;
   const sku = clip(params.sku.toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength);
+  const payload: Record<string, unknown> = {
+    tenantId: params.tenantId,
+    sku,
+    title: clip(params.title, BLUEPRINT_LIMITS.maxTitleLength),
+    barcode: clip(params.barcode, BLUEPRINT_LIMITS.maxBarcodeLength),
+    category: clip(params.category, BLUEPRINT_LIMITS.maxCategoryLength),
+    imageUrl: clip(params.imageUrl, BLUEPRINT_LIMITS.maxImageUrlLength),
+    warehouseId: params.warehouseId,
+    warehouseCode: clip(params.warehouseCode, BLUEPRINT_LIMITS.maxWarehouseCodeLength),
+    primaryBin: clip(params.primaryBin.toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength),
+    unitCost: Math.max(0, Number(params.unitCost) || 0),
+    unitPrice: Math.max(0, Number(params.unitPrice) || 0),
+    weightLbs: Math.max(0, Number(params.weightLbs) || 0),
+    onHand: Math.max(0, Number(params.onHand) || 0),
+    reserved: 0,
+    reorderPoint: Math.max(0, Number(params.reorderPoint) || 0),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.location?.trim()) {
+    payload.location = clip(params.location, BLUEPRINT_LIMITS.maxLocationLength);
+  }
+  if (params.imageFileName?.trim()) {
+    payload.imageFileName = clip(params.imageFileName, BLUEPRINT_LIMITS.maxImageFileNameLength);
+  }
+
   try {
-    await setDoc(doc(db, 'tenants', params.tenantId, 'inventory', id), {
-      tenantId: params.tenantId,
-      sku,
-      title: clip(params.title, BLUEPRINT_LIMITS.maxTitleLength),
-      barcode: clip(params.barcode, BLUEPRINT_LIMITS.maxBarcodeLength),
-      category: clip(params.category, BLUEPRINT_LIMITS.maxCategoryLength),
-      imageUrl: clip(params.imageUrl, BLUEPRINT_LIMITS.maxImageUrlLength),
-      warehouseId: params.warehouseId,
-      warehouseCode: clip(params.warehouseCode, BLUEPRINT_LIMITS.maxWarehouseCodeLength),
-      primaryBin: clip(params.primaryBin.toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength),
-      unitCost: Math.max(0, Number(params.unitCost) || 0),
-      unitPrice: Math.max(0, Number(params.unitPrice) || 0),
-      weightLbs: Math.max(0, Number(params.weightLbs) || 0),
-      onHand: Math.max(0, Number(params.onHand) || 0),
-      reserved: 0,
-      reorderPoint: Math.max(0, Number(params.reorderPoint) || 0),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'tenants', params.tenantId, 'inventory', id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1522,7 +1552,7 @@ export async function createInventoryItem(params: {
     actionType: 'SKU_CREATED',
     entityType: 'Inventory',
     entityLabel: sku,
-    details: `Registered SKU ${params.title} at ${params.warehouseCode} (${params.primaryBin}), qty=${params.onHand}.`,
+    details: `Registered SKU ${params.title} at ${params.warehouseCode} (${params.primaryBin}${params.location?.trim() ? ` · ${params.location.trim()}` : ''}), qty=${params.onHand}.`,
   });
 }
 
@@ -1533,6 +1563,8 @@ export async function adjustInventoryStock(params: {
   onHand: number;
   reserved: number;
   primaryBin: string;
+  location?: string;
+  imageFileName?: string;
   barcode?: string;
   reorderPoint?: number;
   actorUid: string;
@@ -1545,6 +1577,14 @@ export async function adjustInventoryStock(params: {
     primaryBin: clip(params.primaryBin.toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength),
     updatedAt: serverTimestamp(),
   };
+
+  if (typeof params.location === 'string') {
+    payload.location = clip(params.location, BLUEPRINT_LIMITS.maxLocationLength);
+  }
+
+  if (typeof params.imageFileName === 'string') {
+    payload.imageFileName = clip(params.imageFileName, BLUEPRINT_LIMITS.maxImageFileNameLength);
+  }
 
   if (typeof params.barcode === 'string') {
     const cleanBarcode = clip(params.barcode, BLUEPRINT_LIMITS.maxBarcodeLength);
@@ -1568,6 +1608,9 @@ export async function adjustInventoryStock(params: {
     `reserved=${payload.reserved}`,
     `bin=${payload.primaryBin}`,
   ];
+  if (typeof payload.location === 'string' && payload.location) {
+    detailParts.push(`location=${payload.location}`);
+  }
   if (typeof payload.barcode === 'string') {
     detailParts.push(`barcode=${payload.barcode}`);
   }
@@ -1584,6 +1627,156 @@ export async function adjustInventoryStock(params: {
     entityLabel: params.sku,
     details: `Inventory updated ${detailParts.join(', ')}.`,
   });
+}
+
+export interface BulkInventoryRowInput {
+  sku: string;
+  title: string;
+  barcode?: string;
+  category?: string;
+  warehouseCode?: string;
+  primaryBin?: string;
+  location?: string;
+  unitCost?: number;
+  unitPrice?: number;
+  weightLbs?: number;
+  onHand: number;
+  reorderPoint?: number;
+  imageFileName?: string;
+}
+
+export async function bulkUpsertInventoryItems(params: {
+  tenantId: string;
+  rows: BulkInventoryRowInput[];
+  existingInventory: InventoryItem[];
+  warehouses: Warehouse[];
+  actorUid: string;
+  actorName: string;
+}): Promise<{ createdCount: number; updatedCount: number }> {
+  const defaultWh = params.warehouses[0];
+  if (!defaultWh) {
+    throw new Error('Create at least one warehouse before importing bulk inventory.');
+  }
+  const existingBySku = new Map<string, InventoryItem>();
+  for (const item of params.existingInventory) {
+    existingBySku.set(item.sku.trim().toUpperCase(), item);
+  }
+  const whByCode = new Map<string, Warehouse>();
+  for (const w of params.warehouses) {
+    whByCode.set(w.code.trim().toUpperCase(), w);
+  }
+
+  const cleanRows = params.rows
+    .map((r) => ({ ...r, sku: clip(r.sku.trim().toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength) }))
+    .filter((r) => r.sku.length >= 2 && (r.title.trim().length >= 2 || existingBySku.has(r.sku)));
+
+  if (cleanRows.length === 0) {
+    throw new Error('No valid SKU rows found to import.');
+  }
+
+  let createdCount = 0;
+  let updatedCount = 0;
+  const chunkSize = 400;
+
+  for (let i = 0; i < cleanRows.length; i += chunkSize) {
+    const chunk = cleanRows.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const row of chunk) {
+      const existing = existingBySku.get(row.sku);
+      const targetWh = (row.warehouseCode && whByCode.get(row.warehouseCode.trim().toUpperCase())) || defaultWh;
+      const safeOnHand = Math.max(0, Math.min(10000000, Math.round(Number(row.onHand) || 0)));
+
+      if (existing) {
+        const updates: Record<string, unknown> = {
+          onHand: safeOnHand,
+          updatedAt: serverTimestamp(),
+        };
+        if (row.title?.trim() && row.title.trim().length >= 2) {
+          updates.title = clip(row.title.trim(), BLUEPRINT_LIMITS.maxTitleLength);
+        }
+        if (row.barcode?.trim() && row.barcode.trim().length >= 2) {
+          updates.barcode = clip(row.barcode.trim(), BLUEPRINT_LIMITS.maxBarcodeLength);
+        }
+        if (row.category?.trim() && row.category.trim().length >= 2) {
+          updates.category = clip(row.category.trim(), BLUEPRINT_LIMITS.maxCategoryLength);
+        }
+        if (row.primaryBin?.trim() && row.primaryBin.trim().length >= 2) {
+          updates.primaryBin = clip(row.primaryBin.trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength);
+        }
+        if (typeof row.location === 'string' && row.location.trim()) {
+          updates.location = clip(row.location.trim(), BLUEPRINT_LIMITS.maxLocationLength);
+        }
+        if (typeof row.imageFileName === 'string' && row.imageFileName.trim()) {
+          updates.imageFileName = clip(row.imageFileName.trim(), BLUEPRINT_LIMITS.maxImageFileNameLength);
+        }
+        if (row.warehouseCode?.trim() && whByCode.has(row.warehouseCode.trim().toUpperCase())) {
+          updates.warehouseId = targetWh.id;
+          updates.warehouseCode = clip(targetWh.code, BLUEPRINT_LIMITS.maxWarehouseCodeLength);
+        }
+        if (typeof row.unitCost === 'number' && Number.isFinite(row.unitCost)) {
+          updates.unitCost = Math.max(0, Math.min(1000000, row.unitCost));
+        }
+        if (typeof row.unitPrice === 'number' && Number.isFinite(row.unitPrice)) {
+          updates.unitPrice = Math.max(0, Math.min(1000000, row.unitPrice));
+        }
+        if (typeof row.reorderPoint === 'number' && Number.isFinite(row.reorderPoint)) {
+          updates.reorderPoint = Math.max(0, Math.min(10000000, Math.round(row.reorderPoint)));
+        }
+        batch.update(doc(db, 'tenants', params.tenantId, 'inventory', existing.id), updates);
+        updatedCount += 1;
+      } else {
+        const newId = makeId('sku');
+        const payload: Record<string, unknown> = {
+          tenantId: params.tenantId,
+          sku: row.sku,
+          title: clip(row.title.trim(), BLUEPRINT_LIMITS.maxTitleLength),
+          barcode: clip(
+            row.barcode?.trim() || `890${Math.floor(100000000 + Math.random() * 899999999)}`,
+            BLUEPRINT_LIMITS.maxBarcodeLength
+          ),
+          category: clip(row.category?.trim() || 'General', BLUEPRINT_LIMITS.maxCategoryLength),
+          imageUrl: '',
+          warehouseId: targetWh.id,
+          warehouseCode: clip(targetWh.code, BLUEPRINT_LIMITS.maxWarehouseCodeLength),
+          primaryBin: clip((row.primaryBin || 'A-01-R01').toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength),
+          unitCost: Math.max(0, Math.min(1000000, Number(row.unitCost) || 0)),
+          unitPrice: Math.max(0, Math.min(1000000, Number(row.unitPrice) || 0)),
+          weightLbs: Math.max(0, Math.min(100000, Number(row.weightLbs) || 1)),
+          onHand: safeOnHand,
+          reserved: 0,
+          reorderPoint: Math.max(0, Math.min(10000000, Math.round(Number(row.reorderPoint) || 25))),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (row.location?.trim()) {
+          payload.location = clip(row.location.trim(), BLUEPRINT_LIMITS.maxLocationLength);
+        }
+        if (row.imageFileName?.trim()) {
+          payload.imageFileName = clip(row.imageFileName.trim(), BLUEPRINT_LIMITS.maxImageFileNameLength);
+        }
+        batch.set(doc(db, 'tenants', params.tenantId, 'inventory', newId), payload);
+        createdCount += 1;
+      }
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `tenants/${params.tenantId}/inventory`);
+    }
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'BULK_INVENTORY_IMPORT',
+    entityType: 'Inventory',
+    entityLabel: `${createdCount + updatedCount} SKUs`,
+    details: `Bulk inventory upsert: ${createdCount} created, ${updatedCount} updated.`,
+  });
+
+  return { createdCount, updatedCount };
 }
 
 export async function applyGlobalInventoryThreshold(params: {
@@ -1829,10 +2022,13 @@ export async function deleteOrder(params: {
 export async function createInboundPO(params: {
   tenantId: string;
   supplierName: string;
+  fromParty?: string;
+  toParty?: string;
   warehouseId: string;
   warehouseCode: string;
   expectedDate: string;
   itemsSummary: string;
+  lineItems?: InboundLineItem[];
   targetSku?: string;
   targetBin?: string;
   totalUnits: number;
@@ -1842,26 +2038,63 @@ export async function createInboundPO(params: {
   const id = makeId('po');
   const poNumber = `ASN-${Math.floor(7200 + Math.random() * 2700)}`;
   const path = `tenants/${params.tenantId}/inboundPos/${id}`;
+  const cleanLineItems = (params.lineItems || [])
+    .slice(0, 30)
+    .filter((li) => li.sku.trim().length >= 2 && Number(li.quantity) >= 1)
+    .map((li) => ({
+      sku: clip(li.sku.trim().toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength),
+      title: clip(li.title.trim() || li.sku, BLUEPRINT_LIMITS.maxTitleLength),
+      barcode: clip((li.barcode || '').trim(), BLUEPRINT_LIMITS.maxBarcodeLength),
+      quantity: Math.max(1, Math.min(1000000, Math.round(Number(li.quantity) || 1))),
+      receivedQty: Math.max(0, Math.min(1000000, Math.round(Number(li.receivedQty) || 0))),
+      targetBin: clip((li.targetBin || '').trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength),
+      location: clip((li.location || '').trim(), BLUEPRINT_LIMITS.maxLocationLength),
+    }));
+
+  const computedTotal =
+    cleanLineItems.length > 0
+      ? cleanLineItems.reduce((sum, li) => sum + li.quantity, 0)
+      : Math.max(1, Number(params.totalUnits) || 1);
+
+  const computedSummary =
+    params.itemsSummary.trim() ||
+    (cleanLineItems.length > 0
+      ? cleanLineItems.map((li) => `${li.quantity}x ${li.sku}`).join(', ')
+      : 'Inbound Shipment');
+
+  const firstLine = cleanLineItems[0];
+
   const payload: Record<string, unknown> = {
     tenantId: params.tenantId,
     poNumber: clip(poNumber, BLUEPRINT_LIMITS.maxOrderNumberLength),
-    supplierName: clip(params.supplierName, BLUEPRINT_LIMITS.maxCustomerNameLength),
+    supplierName: clip(params.fromParty || params.supplierName, BLUEPRINT_LIMITS.maxCustomerNameLength),
     warehouseId: params.warehouseId,
     warehouseCode: clip(params.warehouseCode, BLUEPRINT_LIMITS.maxWarehouseCodeLength),
     expectedDate: clip(params.expectedDate, BLUEPRINT_LIMITS.maxCutoffLength),
-    itemsSummary: clip(params.itemsSummary, BLUEPRINT_LIMITS.maxSummaryLength),
-    totalUnits: Math.max(1, Number(params.totalUnits) || 1),
+    itemsSummary: clip(computedSummary, BLUEPRINT_LIMITS.maxSummaryLength),
+    totalUnits: computedTotal,
     receivedUnits: 0,
     status: 'Expected' as InboundStatus,
     createdByUid: params.actorUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (params.targetSku?.trim()) {
-    payload.targetSku = clip(params.targetSku.trim().toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength);
+  if ((params.fromParty || params.supplierName)?.trim()) {
+    payload.fromParty = clip((params.fromParty || params.supplierName).trim(), BLUEPRINT_LIMITS.maxPartyNameLength);
   }
-  if (params.targetBin?.trim()) {
-    payload.targetBin = clip(params.targetBin.trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength);
+  if (params.toParty?.trim()) {
+    payload.toParty = clip(params.toParty.trim(), BLUEPRINT_LIMITS.maxPartyNameLength);
+  }
+  if (cleanLineItems.length > 0) {
+    payload.lineItems = cleanLineItems;
+  }
+  const effectiveTargetSku = params.targetSku?.trim() || firstLine?.sku;
+  const effectiveTargetBin = params.targetBin?.trim() || firstLine?.targetBin;
+  if (effectiveTargetSku) {
+    payload.targetSku = clip(effectiveTargetSku.toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength);
+  }
+  if (effectiveTargetBin) {
+    payload.targetBin = clip(effectiveTargetBin.toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength);
   }
 
   try {
@@ -1870,6 +2103,8 @@ export async function createInboundPO(params: {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  const fromLabel = params.fromParty?.trim() || params.supplierName;
+  const toLabel = params.toParty?.trim() ? `${params.warehouseCode} (${params.toParty.trim()})` : params.warehouseCode;
   await appendAuditLog({
     tenantId: params.tenantId,
     actorUid: params.actorUid,
@@ -1877,7 +2112,7 @@ export async function createInboundPO(params: {
     actionType: 'ASN_CREATED',
     entityType: 'InboundPO',
     entityLabel: poNumber,
-    details: `Scheduled inbound ASN from ${params.supplierName} (${params.totalUnits} units) to ${params.warehouseCode}.`,
+    details: `Scheduled inbound ASN from ${fromLabel} → ${toLabel} (${computedTotal} units).`,
   });
 }
 
@@ -1890,6 +2125,14 @@ export async function receiveInboundUnits(params: {
   totalUnits: number;
   targetSku?: string;
   targetBin?: string;
+  lineItems?: InboundLineItem[];
+  itemPutAways?: Array<{
+    sku: string;
+    delta: number;
+    targetBin?: string;
+    matchedInventory?: InventoryItem;
+    matchedBin?: WarehouseBin;
+  }>;
   matchedInventory?: InventoryItem;
   matchedBin?: WarehouseBin;
   matchedWarehouse?: Warehouse;
@@ -1913,9 +2156,49 @@ export async function receiveInboundUnits(params: {
   if (params.targetBin?.trim()) {
     poUpdates.targetBin = clip(params.targetBin.trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength);
   }
+  if (params.lineItems && params.lineItems.length > 0) {
+    poUpdates.lineItems = params.lineItems.slice(0, 30).map((li) => ({
+      sku: clip(li.sku.trim().toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength),
+      title: clip(li.title.trim() || li.sku, BLUEPRINT_LIMITS.maxTitleLength),
+      barcode: clip((li.barcode || '').trim(), BLUEPRINT_LIMITS.maxBarcodeLength),
+      quantity: Math.max(1, Math.min(1000000, Math.round(Number(li.quantity) || 1))),
+      receivedQty: Math.max(0, Math.min(1000000, Math.round(Number(li.receivedQty) || 0))),
+      targetBin: clip((li.targetBin || '').trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength),
+      location: clip((li.location || '').trim(), BLUEPRINT_LIMITS.maxLocationLength),
+    }));
+  }
   batch.update(doc(db, 'tenants', params.tenantId, 'inboundPos', params.poId), poUpdates);
 
-  if (delta > 0) {
+  const putAwayAuditParts: string[] = [];
+  let totalDeltaApplied = 0;
+
+  if (params.itemPutAways && params.itemPutAways.length > 0) {
+    for (const pa of params.itemPutAways) {
+      if (pa.delta <= 0) continue;
+      totalDeltaApplied += pa.delta;
+      if (pa.matchedInventory) {
+        const invUpdate: Record<string, unknown> = {
+          onHand: Math.min(10000000, pa.matchedInventory.onHand + pa.delta),
+          updatedAt: serverTimestamp(),
+        };
+        if (pa.targetBin?.trim()) {
+          invUpdate.primaryBin = clip(pa.targetBin.trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength);
+        }
+        batch.update(doc(db, 'tenants', params.tenantId, 'inventory', pa.matchedInventory.id), invUpdate);
+        putAwayAuditParts.push(`+${pa.delta} ${pa.sku}`);
+      }
+      if (pa.matchedBin) {
+        const nextBinUnits = Math.min(pa.matchedBin.maxUnits, pa.matchedBin.currentUnits + pa.delta);
+        batch.update(doc(db, 'tenants', params.tenantId, 'bins', pa.matchedBin.id), {
+          currentUnits: nextBinUnits,
+          primarySku: clip((pa.sku || pa.matchedBin.primarySku || '').toUpperCase(), BLUEPRINT_LIMITS.maxSkuLength),
+          status: (pa.matchedBin.status === 'Locked' ? 'Locked' : nextBinUnits > 0 ? 'Occupied' : 'Available') as BinStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } else if (delta > 0) {
+    totalDeltaApplied = delta;
     if (params.matchedInventory) {
       const invUpdate: Record<string, unknown> = {
         onHand: Math.min(10000000, params.matchedInventory.onHand + delta),
@@ -1925,6 +2208,7 @@ export async function receiveInboundUnits(params: {
         invUpdate.primaryBin = clip(params.targetBin.trim().toUpperCase(), BLUEPRINT_LIMITS.maxBinCodeLength);
       }
       batch.update(doc(db, 'tenants', params.tenantId, 'inventory', params.matchedInventory.id), invUpdate);
+      putAwayAuditParts.push(`+${delta} ${params.matchedInventory.sku}`);
     }
     if (params.matchedBin) {
       const nextBinUnits = Math.min(params.matchedBin.maxUnits, params.matchedBin.currentUnits + delta);
@@ -1938,12 +2222,13 @@ export async function receiveInboundUnits(params: {
         updatedAt: serverTimestamp(),
       });
     }
-    if (params.matchedWarehouse) {
-      batch.update(doc(db, 'tenants', params.tenantId, 'warehouses', params.matchedWarehouse.id), {
-        occupiedUnits: Math.min(10000000, params.matchedWarehouse.occupiedUnits + delta),
-        updatedAt: serverTimestamp(),
-      });
-    }
+  }
+
+  if (totalDeltaApplied > 0 && params.matchedWarehouse) {
+    batch.update(doc(db, 'tenants', params.tenantId, 'warehouses', params.matchedWarehouse.id), {
+      occupiedUnits: Math.min(10000000, params.matchedWarehouse.occupiedUnits + totalDeltaApplied),
+      updatedAt: serverTimestamp(),
+    });
   }
 
   try {
@@ -1960,7 +2245,7 @@ export async function receiveInboundUnits(params: {
     entityType: 'InboundPO',
     entityLabel: params.poNumber,
     details: `Dock scan recorded ${clamped}/${params.totalUnits} units (${status})${
-      delta > 0 && params.matchedInventory ? ` · put away +${delta} into ${params.matchedInventory.sku}` : ''
+      putAwayAuditParts.length > 0 ? ` · put away ${putAwayAuditParts.join(', ')}` : ''
     }.`,
   });
 }
@@ -2306,6 +2591,317 @@ export async function deleteTenantIntegration(params: {
   });
 }
 
+async function sha256Hex(raw: string): Promise<string> {
+  const bytes = new TextEncoder().encode(raw);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function generateSecureBrandSecret(): { rawKey: string; keyPrefix: string } {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const rawKey = `gdl_live_${token}`;
+  return {
+    rawKey,
+    keyPrefix: rawKey.slice(0, 17),
+  };
+}
+
+export async function createTenantApiKey(params: {
+  tenantId: string;
+  name: string;
+  brandName: string;
+  scopes: ApiKeyScope[];
+  webhookCallbackUrl?: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<{ keyId: string; rawKey: string }> {
+  const keyId = makeId('key');
+  const path = `tenants/${params.tenantId}/apiKeys/${keyId}`;
+  const { rawKey, keyPrefix } = generateSecureBrandSecret();
+  const keyHash = await sha256Hex(rawKey);
+  const cleanScopes = (params.scopes.length > 0 ? params.scopes : (['inventory:read'] as ApiKeyScope[])).slice(0, 8);
+
+  const payload: Record<string, unknown> = {
+    tenantId: params.tenantId,
+    name: clip(params.name, 80),
+    brandName: clip(params.brandName, 80),
+    keyPrefix,
+    keyHash,
+    scopes: cleanScopes,
+    status: 'Active',
+    createdByUid: params.actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (params.webhookCallbackUrl?.trim()) {
+    payload.webhookCallbackUrl = clip(params.webhookCallbackUrl.trim(), 240);
+  }
+
+  try {
+    await setDoc(doc(db, 'tenants', params.tenantId, 'apiKeys', keyId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'API_KEY_CREATED',
+    entityType: 'ApiKey',
+    entityLabel: clip(params.brandName, 80),
+    details: `Issued Brand API key ${keyPrefix}... (${cleanScopes.join(', ')}).`,
+  });
+
+  return { keyId, rawKey };
+}
+
+export async function toggleTenantApiKeyStatus(params: {
+  tenantId: string;
+  apiKey: TenantApiKey;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const nextStatus = params.apiKey.status === 'Active' ? 'Revoked' : 'Active';
+  const path = `tenants/${params.tenantId}/apiKeys/${params.apiKey.id}`;
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'apiKeys', params.apiKey.id), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'API_KEY_UPDATED',
+    entityType: 'ApiKey',
+    entityLabel: params.apiKey.brandName,
+    details: `Changed API key ${params.apiKey.keyPrefix}... status to ${nextStatus}.`,
+  });
+}
+
+export async function deleteTenantApiKey(params: {
+  tenantId: string;
+  apiKey: TenantApiKey;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/apiKeys/${params.apiKey.id}`;
+  try {
+    await deleteDoc(doc(db, 'tenants', params.tenantId, 'apiKeys', params.apiKey.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'API_KEY_DELETED',
+    entityType: 'ApiKey',
+    entityLabel: params.apiKey.brandName,
+    details: `Deleted API key ${params.apiKey.keyPrefix}...`,
+  });
+}
+
+export type BrandApiEndpoint =
+  | 'GET /v1/inventory'
+  | 'POST /v1/inventory/bulk'
+  | 'POST /v1/orders'
+  | 'POST /v1/inbound';
+
+export async function executeBrandApiRequest(params: {
+  tenantId: string;
+  rawApiKey: string;
+  endpoint: BrandApiEndpoint;
+  bodyJson?: string;
+  apiKeys: TenantApiKey[];
+  inventory: InventoryItem[];
+  warehouses: Warehouse[];
+  actorUid: string;
+  actorName: string;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const cleanKey = params.rawApiKey.trim();
+  if (!cleanKey.startsWith('gdl_live_')) {
+    return {
+      status: 401,
+      body: { error: 'Unauthorized', message: 'Provide a valid Brand API key starting with gdl_live_.' },
+    };
+  }
+  const incomingHash = await sha256Hex(cleanKey);
+  const matchedKey = params.apiKeys.find((k) => k.keyHash === incomingHash);
+  if (!matchedKey) {
+    return {
+      status: 401,
+      body: { error: 'Unauthorized', message: 'API key did not match any key in this workspace.' },
+    };
+  }
+  if (matchedKey.status !== 'Active') {
+    return {
+      status: 403,
+      body: { error: 'Forbidden', message: `API key ${matchedKey.keyPrefix}... is currently Revoked.` },
+    };
+  }
+
+  const requiredScopeMap: Record<BrandApiEndpoint, ApiKeyScope> = {
+    'GET /v1/inventory': 'inventory:read',
+    'POST /v1/inventory/bulk': 'inventory:write',
+    'POST /v1/orders': 'orders:write',
+    'POST /v1/inbound': 'inbound:write',
+  };
+  const neededScope = requiredScopeMap[params.endpoint];
+  if (!matchedKey.scopes.includes(neededScope)) {
+    return {
+      status: 403,
+      body: {
+        error: 'Insufficient Scope',
+        message: `Key '${matchedKey.name}' requires '${neededScope}' permission.`,
+      },
+    };
+  }
+
+  if (params.endpoint === 'GET /v1/inventory') {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        brand: matchedKey.brandName,
+        count: params.inventory.length,
+        items: params.inventory.map((i) => ({
+          sku: i.sku,
+          title: i.title,
+          barcode: i.barcode,
+          warehouseCode: i.warehouseCode,
+          primaryBin: i.primaryBin,
+          location: i.location || '',
+          onHand: i.onHand,
+          reserved: i.reserved,
+          available: Math.max(0, i.onHand - i.reserved),
+          unitPrice: i.unitPrice,
+        })),
+      },
+    };
+  }
+
+  let parsedBody: Record<string, unknown> = {};
+  try {
+    parsedBody = params.bodyJson?.trim() ? (JSON.parse(params.bodyJson) as Record<string, unknown>) : {};
+  } catch {
+    return {
+      status: 400,
+      body: { error: 'Bad Request', message: 'Invalid JSON request payload.' },
+    };
+  }
+
+  const wh =
+    params.warehouses.find((w) => w.code === String(parsedBody.warehouseCode || '').toUpperCase()) ||
+    params.warehouses[0];
+  if (!wh) {
+    return {
+      status: 422,
+      body: { error: 'Unprocessable Entity', message: 'No warehouse exists in this tenant.' },
+    };
+  }
+
+  if (params.endpoint === 'POST /v1/inventory/bulk') {
+    const rawItems = Array.isArray(parsedBody.items) ? (parsedBody.items as BulkInventoryRowInput[]) : [];
+    const result = await bulkUpsertInventoryItems({
+      tenantId: params.tenantId,
+      rows: rawItems,
+      existingInventory: params.inventory,
+      warehouses: params.warehouses,
+      actorUid: params.actorUid,
+      actorName: `${matchedKey.brandName} (API)`,
+    });
+    return {
+      status: 200,
+      body: { ok: true, endpoint: params.endpoint, ...result },
+    };
+  }
+
+  if (params.endpoint === 'POST /v1/orders') {
+    const sku = String(parsedBody.sku || params.inventory[0]?.sku || '').trim().toUpperCase();
+    const qty = Math.max(1, Number(parsedBody.quantity) || 1);
+    const matchedSku = params.inventory.find((i) => i.sku.toUpperCase() === sku);
+    await createOrder({
+      tenantId: params.tenantId,
+      customerName: String(parsedBody.customerName || `${matchedKey.brandName} Customer`),
+      shippingCity: String(parsedBody.shippingCity || 'Cairo'),
+      shippingCountry: String(parsedBody.shippingCountry || 'Egypt'),
+      channel: 'API Webhook',
+      warehouseId: wh.id,
+      warehouseCode: wh.code,
+      priority: 'Express',
+      carrier: String(parsedBody.carrier || 'Aramex'),
+      itemsSummary: matchedSku ? `${qty}x ${matchedSku.sku}` : String(parsedBody.itemsSummary || 'API Order'),
+      lineItems: matchedSku
+        ? [
+            {
+              inventoryItemId: matchedSku.id,
+              sku: matchedSku.sku,
+              title: matchedSku.title,
+              quantity: qty,
+              unitPrice: matchedSku.unitPrice,
+            },
+          ]
+        : undefined,
+      inventory: params.inventory,
+      totalUnits: qty,
+      totalValue: Number(parsedBody.totalValue) || (matchedSku ? matchedSku.unitPrice * qty : 100),
+      actorUid: params.actorUid,
+      actorName: `${matchedKey.brandName} (API)`,
+    });
+    return {
+      status: 201,
+      body: { ok: true, endpoint: params.endpoint, sku: matchedSku?.sku || null, units: qty, warehouseCode: wh.code },
+    };
+  }
+
+  // POST /v1/inbound
+  const inboundItems = Array.isArray(parsedBody.lineItems)
+    ? (parsedBody.lineItems as InboundLineItem[])
+    : [];
+  const total =
+    inboundItems.length > 0
+      ? inboundItems.reduce((s, li) => s + Math.max(1, Number(li.quantity) || 1), 0)
+      : Math.max(1, Number(parsedBody.totalUnits) || 10);
+
+  await createInboundPO({
+    tenantId: params.tenantId,
+    supplierName: String(parsedBody.fromParty || matchedKey.brandName),
+    fromParty: String(parsedBody.fromParty || matchedKey.brandName),
+    toParty: String(parsedBody.toParty || wh.name),
+    warehouseId: wh.id,
+    warehouseCode: wh.code,
+    expectedDate: String(parsedBody.expectedDate || new Date().toISOString().slice(0, 10)),
+    itemsSummary: String(parsedBody.itemsSummary || ''),
+    lineItems: inboundItems,
+    totalUnits: total,
+    actorUid: params.actorUid,
+    actorName: `${matchedKey.brandName} (API)`,
+  });
+  return {
+    status: 201,
+    body: {
+      ok: true,
+      endpoint: params.endpoint,
+      fromParty: String(parsedBody.fromParty || matchedKey.brandName),
+      warehouseCode: wh.code,
+      totalUnits: total,
+    },
+  };
+}
+
 export async function fetchPlatformPublicConfig(): Promise<PlatformPublicConfig> {
   try {
     const snap = await getDoc(doc(db, 'platformMeta', 'publicConfig'));
@@ -2473,6 +3069,11 @@ export async function computePlatformDataUsage(params: {
     'returns',
     'transfers',
     'integrations',
+    'apiKeys',
+    'shipmentManifests',
+    'holdItems',
+    'supportTickets',
+    'automationRules',
     'auditLogs',
     'members',
   ] as const;
@@ -2532,4 +3133,803 @@ export async function computePlatformDataUsage(params: {
     tenants: tenantBreakdowns.sort((a, b) => b.estimatedBytes - a.estimatedBytes),
   };
 }
+
+// ============================================================================
+// COMMERCIAL SHIPMENTS, HOLD LIST, CUSTOMER SUPPORT & AUTOMATION RULES
+// ============================================================================
+
+export function evaluateFulfillmentRules(params: {
+  rules: FulfillmentRule[];
+  warehouses: Warehouse[];
+  shippingCountry: string;
+  channel: OrderChannel;
+  priority: OrderPriority;
+  totalValue: number;
+  totalUnits: number;
+  defaultCarrier: string;
+  defaultWarehouse: Warehouse;
+}): {
+  carrier: string;
+  warehouse: Warehouse;
+  requireSignature: boolean;
+  autoHoldReason: string | null;
+  matchedRuleNames: string[];
+} {
+  let carrier = params.defaultCarrier;
+  let warehouse = params.defaultWarehouse;
+  let requireSignature = false;
+  let autoHoldReason: string | null = null;
+  const matchedRuleNames: string[] = [];
+
+  for (const rule of params.rules) {
+    if (!rule.enabled) continue;
+    const cond = rule.conditionValue.trim().toLowerCase();
+    let matches = false;
+
+    if (rule.conditionField === 'country') {
+      matches = params.shippingCountry.trim().toLowerCase().includes(cond);
+    } else if (rule.conditionField === 'channel') {
+      matches = params.channel.trim().toLowerCase() === cond;
+    } else if (rule.conditionField === 'priority') {
+      matches = params.priority.trim().toLowerCase() === cond;
+    } else if (rule.conditionField === 'minValue') {
+      const minV = Number(rule.conditionValue);
+      matches = Number.isFinite(minV) && params.totalValue >= minV;
+    } else if (rule.conditionField === 'minUnits') {
+      const minU = Number(rule.conditionValue);
+      matches = Number.isFinite(minU) && params.totalUnits >= minU;
+    }
+
+    if (!matches) continue;
+    matchedRuleNames.push(rule.name);
+
+    if (rule.actionType === 'assign_carrier' && rule.actionValue.trim()) {
+      carrier = rule.actionValue.trim();
+    } else if (rule.actionType === 'assign_warehouse') {
+      const targetWh = params.warehouses.find(
+        (w) => w.code.trim().toUpperCase() === rule.actionValue.trim().toUpperCase()
+      );
+      if (targetWh) warehouse = targetWh;
+    } else if (rule.actionType === 'require_signature') {
+      requireSignature = true;
+    } else if (rule.actionType === 'auto_hold') {
+      autoHoldReason = rule.actionValue.trim() || `Triggered automation rule: ${rule.name}`;
+    }
+  }
+
+  return { carrier, warehouse, requireSignature, autoHoldReason, matchedRuleNames };
+}
+
+export async function createShipmentManifest(params: {
+  tenantId: string;
+  scanDate: string;
+  carrierCompany: string;
+  courierRepName?: string;
+  courierRepPhone?: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<string> {
+  const id = makeId('man');
+  const datePart = (params.scanDate || new Date().toISOString().slice(0, 10)).replace(/-/g, '').slice(2);
+  const manifestNumber = clip(`MAN-${datePart}-${Math.floor(100 + Math.random() * 899)}`, 40);
+  const path = `tenants/${params.tenantId}/shipmentManifests/${id}`;
+
+  try {
+    await setDoc(doc(db, 'tenants', params.tenantId, 'shipmentManifests', id), {
+      tenantId: params.tenantId,
+      manifestNumber,
+      scanDate: clip(params.scanDate || new Date().toISOString().slice(0, 10), 20),
+      carrierCompany: clip(params.carrierCompany || 'Aramex', 80),
+      courierRepName: clip(params.courierRepName || '', 100),
+      courierRepPhone: clip(params.courierRepPhone || '', 40),
+      signatureDataUrl: '',
+      status: 'Scanning',
+      scannedItems: [],
+      blockedAttempts: [],
+      totalPackages: 0,
+      handedOverAtIso: '',
+      createdByUid: params.actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'MANIFEST_OPENED',
+    entityType: 'Shipment',
+    entityLabel: manifestNumber,
+    details: `Opened dispatch scan sheet for ${params.carrierCompany} on ${params.scanDate}.`,
+  });
+
+  return id;
+}
+
+export async function recordManifestScan(params: {
+  tenantId: string;
+  manifest: ShipmentManifest;
+  scannedItem: ManifestScannedItem;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/shipmentManifests/${params.manifest.id}`;
+  const cleanTracking = clip(params.scannedItem.trackingNumber.trim().toUpperCase(), 64);
+  const nextItems: ManifestScannedItem[] = [
+    {
+      trackingNumber: cleanTracking,
+      orderId: clip(params.scannedItem.orderId || '', 128),
+      orderNumber: clip(params.scannedItem.orderNumber || cleanTracking, 40),
+      customerName: clip(params.scannedItem.customerName || 'Walk-in / External', 100),
+      city: clip(params.scannedItem.city || '-', 80),
+      units: Math.max(1, Math.round(Number(params.scannedItem.units) || 1)),
+      weightLbs: Math.max(0, Number(params.scannedItem.weightLbs) || 1),
+      scannedAtIso: params.scannedItem.scannedAtIso || new Date().toISOString(),
+    },
+    ...params.manifest.scannedItems,
+  ].slice(0, 150);
+
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'shipmentManifests', params.manifest.id), {
+      scannedItems: nextItems,
+      totalPackages: nextItems.length,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'PACKAGE_SCANNED',
+    entityType: 'Shipment',
+    entityLabel: params.manifest.manifestNumber,
+    details: `Scanned ${cleanTracking} (${params.scannedItem.orderNumber}) into ${params.manifest.carrierCompany} manifest.`,
+  });
+}
+
+export async function removeManifestScannedItem(params: {
+  tenantId: string;
+  manifest: ShipmentManifest;
+  trackingNumber: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/shipmentManifests/${params.manifest.id}`;
+  const target = params.trackingNumber.trim().toUpperCase();
+  const nextItems = params.manifest.scannedItems.filter(
+    (item) => item.trackingNumber.trim().toUpperCase() !== target
+  );
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'shipmentManifests', params.manifest.id), {
+      scannedItems: nextItems,
+      totalPackages: nextItems.length,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordBlockedHoldScan(params: {
+  tenantId: string;
+  manifest: ShipmentManifest;
+  trackingNumber: string;
+  holdEntry: ShipmentHoldEntry;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/shipmentManifests/${params.manifest.id}`;
+  const attempt: ManifestBlockedAttempt = {
+    trackingNumber: clip(params.trackingNumber.trim().toUpperCase(), 64),
+    holdCategory: params.holdEntry.category,
+    holdReason: clip(params.holdEntry.reason, 240),
+    attemptedAtIso: new Date().toISOString(),
+  };
+  const nextBlocked = [attempt, ...params.manifest.blockedAttempts].slice(0, 60);
+
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'shipmentManifests', params.manifest.id), {
+      blockedAttempts: nextBlocked,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'DISPATCH_HOLD_BLOCKED',
+    entityType: 'Hold',
+    entityLabel: attempt.trackingNumber,
+    details: `Blocked dispatch scan on ${params.manifest.manifestNumber}: [${params.holdEntry.category}] ${params.holdEntry.reason}`,
+  });
+}
+
+export async function completeManifestHandover(params: {
+  tenantId: string;
+  manifest: ShipmentManifest;
+  carrierCompany: string;
+  courierRepName: string;
+  courierRepPhone: string;
+  signatureDataUrl: string;
+  orders: FulfillmentOrder[];
+  inventory: InventoryItem[];
+  actorUid: string;
+  actorName: string;
+}): Promise<{ shippedOrdersCount: number }> {
+  const path = `tenants/${params.tenantId}/shipmentManifests/${params.manifest.id}`;
+  if (params.signatureDataUrl.length > BLUEPRINT_LIMITS.maxSignatureLength) {
+    throw new Error('Signature image exceeds allowed storage budget. Please sign again cleanly.');
+  }
+
+  const cleanCarrier = clip(params.carrierCompany.trim(), 80);
+  const cleanRepName = clip(params.courierRepName.trim(), 100);
+  const cleanRepPhone = clip(params.courierRepPhone.trim(), 40);
+  const handedOverAtIso = new Date().toISOString();
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'tenants', params.tenantId, 'shipmentManifests', params.manifest.id), {
+    carrierCompany: cleanCarrier,
+    courierRepName: cleanRepName,
+    courierRepPhone: cleanRepPhone,
+    signatureDataUrl: params.signatureDataUrl,
+    status: 'Handed Over',
+    handedOverAtIso,
+    updatedAt: serverTimestamp(),
+  });
+
+  let shippedOrdersCount = 0;
+  const invAdjustments = new Map<string, { item: InventoryItem; qty: number }>();
+  const matchedOrderIds = new Set<string>();
+
+  for (const scan of params.manifest.scannedItems) {
+    const matchedOrder = params.orders.find(
+      (o) =>
+        (scan.orderId && o.id === scan.orderId) ||
+        o.orderNumber.toUpperCase() === scan.orderNumber.toUpperCase() ||
+        (o.trackingNumber && o.trackingNumber.toUpperCase() === scan.trackingNumber.toUpperCase())
+    );
+    if (matchedOrder && matchedOrder.stage !== 'Shipped' && !matchedOrderIds.has(matchedOrder.id)) {
+      matchedOrderIds.add(matchedOrder.id);
+      shippedOrdersCount += 1;
+      batch.update(doc(db, 'tenants', params.tenantId, 'orders', matchedOrder.id), {
+        stage: 'Shipped',
+        carrier: clip(cleanCarrier, BLUEPRINT_LIMITS.maxCarrierLength),
+        trackingNumber: clip(scan.trackingNumber, BLUEPRINT_LIMITS.maxTrackingLength),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (matchedOrder.lineItems && matchedOrder.lineItems.length > 0) {
+        for (const line of matchedOrder.lineItems) {
+          const invItem = params.inventory.find(
+            (item) => item.id === line.inventoryItemId || item.sku.toUpperCase() === line.sku.toUpperCase()
+          );
+          if (invItem) {
+            const prev = invAdjustments.get(invItem.id) ?? { item: invItem, qty: 0 };
+            prev.qty += line.quantity;
+            invAdjustments.set(invItem.id, prev);
+          }
+        }
+      }
+    }
+  }
+
+  for (const { item, qty } of invAdjustments.values()) {
+    batch.update(doc(db, 'tenants', params.tenantId, 'inventory', item.id), {
+      onHand: Math.max(0, item.onHand - qty),
+      reserved: Math.max(0, item.reserved - qty),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'MANIFEST_HANDED_OVER',
+    entityType: 'Shipment',
+    entityLabel: params.manifest.manifestNumber,
+    details: `Handed over ${params.manifest.totalPackages} packages to ${cleanCarrier} (Rep: ${cleanRepName}); marked ${shippedOrdersCount} orders Shipped.`,
+  });
+
+  return { shippedOrdersCount };
+}
+
+export async function reopenShipmentManifest(params: {
+  tenantId: string;
+  manifest: ShipmentManifest;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/shipmentManifests/${params.manifest.id}`;
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'shipmentManifests', params.manifest.id), {
+      status: 'Scanning',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'MANIFEST_REOPENED',
+    entityType: 'Shipment',
+    entityLabel: params.manifest.manifestNumber,
+    details: `Reopened manifest ${params.manifest.manifestNumber} (${params.manifest.scanDate}) for additional dispatch scans.`,
+  });
+}
+
+export async function addTrackingToHoldList(params: {
+  tenantId: string;
+  trackingNumber: string;
+  orderId?: string;
+  orderNumber?: string;
+  category: HoldCategory;
+  reason: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<string> {
+  const id = makeId('hold');
+  const cleanTracking = clip(params.trackingNumber.trim().toUpperCase(), 64);
+  const path = `tenants/${params.tenantId}/holdItems/${id}`;
+
+  try {
+    await setDoc(doc(db, 'tenants', params.tenantId, 'holdItems', id), {
+      tenantId: params.tenantId,
+      trackingNumber: cleanTracking,
+      orderId: clip(params.orderId || '', 128),
+      orderNumber: clip((params.orderNumber || '').toUpperCase(), 40),
+      category: params.category,
+      reason: clip(params.reason, BLUEPRINT_LIMITS.maxHoldReasonLength),
+      status: 'Active',
+      createdByUid: params.actorUid,
+      createdByName: clip(params.actorName, BLUEPRINT_LIMITS.maxDisplayNameLength),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'HOLD_CREATED',
+    entityType: 'Hold',
+    entityLabel: cleanTracking,
+    details: `Placed ${cleanTracking} on dispatch Hold List [${params.category}]: ${params.reason}`,
+  });
+
+  return id;
+}
+
+export async function releaseHoldEntry(params: {
+  tenantId: string;
+  holdEntry: ShipmentHoldEntry;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/holdItems/${params.holdEntry.id}`;
+  const nextStatus = params.holdEntry.status === 'Active' ? 'Released' : 'Active';
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'holdItems', params.holdEntry.id), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: nextStatus === 'Released' ? 'HOLD_RELEASED' : 'HOLD_REACTIVATED',
+    entityType: 'Hold',
+    entityLabel: params.holdEntry.trackingNumber,
+    details: `Changed hold status for ${params.holdEntry.trackingNumber} to ${nextStatus}.`,
+  });
+}
+
+export async function deleteHoldEntry(params: {
+  tenantId: string;
+  holdEntry: ShipmentHoldEntry;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/holdItems/${params.holdEntry.id}`;
+  try {
+    await deleteDoc(doc(db, 'tenants', params.tenantId, 'holdItems', params.holdEntry.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'HOLD_DELETED',
+    entityType: 'Hold',
+    entityLabel: params.holdEntry.trackingNumber,
+    details: `Removed ${params.holdEntry.trackingNumber} from Hold List.`,
+  });
+}
+
+export async function createSupportTicket(params: {
+  tenantId: string;
+  orderId?: string;
+  orderNumber?: string;
+  trackingNumber?: string;
+  customerName: string;
+  customerContact?: string;
+  category: SupportCategory;
+  priority: SupportPriority;
+  subject: string;
+  initialNote: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<string> {
+  const id = makeId('tkt');
+  const ticketNumber = clip(`TKT-${Math.floor(3000 + Math.random() * 6999)}`, 40);
+  const path = `tenants/${params.tenantId}/supportTickets/${id}`;
+  const notes: SupportTicketNote[] = params.initialNote.trim()
+    ? [
+        {
+          authorName: clip(params.actorName, 80),
+          text: clip(params.initialNote.trim(), 300),
+          createdAtIso: new Date().toISOString(),
+        },
+      ]
+    : [];
+
+  try {
+    await setDoc(doc(db, 'tenants', params.tenantId, 'supportTickets', id), {
+      tenantId: params.tenantId,
+      ticketNumber,
+      orderId: clip(params.orderId || '', 128),
+      orderNumber: clip((params.orderNumber || '').toUpperCase(), 40),
+      trackingNumber: clip((params.trackingNumber || '').toUpperCase(), 64),
+      customerName: clip(params.customerName, 100),
+      customerContact: clip(params.customerContact || '', 120),
+      category: params.category,
+      priority: params.priority,
+      status: 'Open',
+      resolution: 'None',
+      subject: clip(params.subject, BLUEPRINT_LIMITS.maxTicketSubjectLength),
+      notes,
+      createdByUid: params.actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'SUPPORT_TICKET_OPENED',
+    entityType: 'Support',
+    entityLabel: ticketNumber,
+    details: `Opened ${params.priority} support ticket (${params.category}) for ${params.customerName}: ${params.subject}`,
+  });
+
+  return id;
+}
+
+export async function addSupportTicketNote(params: {
+  tenantId: string;
+  ticket: SupportTicket;
+  noteText: string;
+  nextStatus?: SupportStatus;
+  nextResolution?: SupportResolution;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/supportTickets/${params.ticket.id}`;
+  const nextNotes: SupportTicketNote[] = params.noteText.trim()
+    ? [
+        ...params.ticket.notes,
+        {
+          authorName: clip(params.actorName, 80),
+          text: clip(params.noteText.trim(), 300),
+          createdAtIso: new Date().toISOString(),
+        },
+      ].slice(-40)
+    : params.ticket.notes;
+
+  const updates: Record<string, unknown> = {
+    notes: nextNotes,
+    updatedAt: serverTimestamp(),
+  };
+  if (params.nextStatus) updates.status = params.nextStatus;
+  if (params.nextResolution) updates.resolution = params.nextResolution;
+
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'supportTickets', params.ticket.id), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'SUPPORT_TICKET_UPDATED',
+    entityType: 'Support',
+    entityLabel: params.ticket.ticketNumber,
+    details: `Updated ticket ${params.ticket.ticketNumber} (${params.nextStatus || params.ticket.status}, ${params.nextResolution || params.ticket.resolution}).`,
+  });
+}
+
+export async function triggerTicketReshipOrder(params: {
+  tenantId: string;
+  ticket: SupportTicket;
+  sourceOrder: FulfillmentOrder;
+  inventory: InventoryItem[];
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  await createOrder({
+    tenantId: params.tenantId,
+    customerName: `${params.sourceOrder.customerName} (Reship)`,
+    shippingCity: params.sourceOrder.shippingCity,
+    shippingCountry: params.sourceOrder.shippingCountry,
+    channel: 'Manual',
+    warehouseId: params.sourceOrder.warehouseId,
+    warehouseCode: params.sourceOrder.warehouseCode,
+    priority: 'SLA Critical',
+    carrier: params.sourceOrder.carrier,
+    itemsSummary: `Reship (${params.ticket.ticketNumber}): ${params.sourceOrder.itemsSummary}`,
+    lineItems: params.sourceOrder.lineItems,
+    inventory: params.inventory,
+    totalUnits: params.sourceOrder.totalUnits,
+    totalValue: 0,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+  });
+
+  await addSupportTicketNote({
+    tenantId: params.tenantId,
+    ticket: params.ticket,
+    noteText: `Created SLA Critical replacement reshipment for original order ${params.sourceOrder.orderNumber}.`,
+    nextStatus: 'Resolved',
+    nextResolution: 'Reshipped',
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+  });
+}
+
+export async function createFulfillmentRule(params: {
+  tenantId: string;
+  name: string;
+  conditionField: RuleConditionField;
+  conditionValue: string;
+  actionType: RuleActionType;
+  actionValue: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const id = makeId('rule');
+  const path = `tenants/${params.tenantId}/automationRules/${id}`;
+  try {
+    await setDoc(doc(db, 'tenants', params.tenantId, 'automationRules', id), {
+      tenantId: params.tenantId,
+      name: clip(params.name, BLUEPRINT_LIMITS.maxRuleNameLength),
+      enabled: true,
+      conditionField: params.conditionField,
+      conditionValue: clip(params.conditionValue, 80),
+      actionType: params.actionType,
+      actionValue: clip(params.actionValue, 80),
+      createdByUid: params.actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await appendAuditLog({
+    tenantId: params.tenantId,
+    actorUid: params.actorUid,
+    actorName: params.actorName,
+    actionType: 'AUTOMATION_RULE_CREATED',
+    entityType: 'Rule',
+    entityLabel: clip(params.name, 80),
+    details: `Created rule: IF ${params.conditionField} matches "${params.conditionValue}" THEN ${params.actionType} -> "${params.actionValue}".`,
+  });
+}
+
+export async function toggleFulfillmentRule(params: {
+  tenantId: string;
+  rule: FulfillmentRule;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/automationRules/${params.rule.id}`;
+  try {
+    await updateDoc(doc(db, 'tenants', params.tenantId, 'automationRules', params.rule.id), {
+      enabled: !params.rule.enabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFulfillmentRule(params: {
+  tenantId: string;
+  rule: FulfillmentRule;
+}): Promise<void> {
+  const path = `tenants/${params.tenantId}/automationRules/${params.rule.id}`;
+  try {
+    await deleteDoc(doc(db, 'tenants', params.tenantId, 'automationRules', params.rule.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// REAL LIVE NETWORK DIAGNOSTICS (DNS-over-HTTPS & HMAC-SHA256 WEBHOOK TEST)
+// ============================================================================
+
+export async function verifyDomainDnsLive(rawDomainInput: string): Promise<DomainDnsDiagnostic> {
+  const cleanedHost = rawDomainInput
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .split('/')[0]
+    .trim();
+
+  const checkedAtIso = new Date().toISOString();
+  if (!cleanedHost) {
+    return {
+      hostname: '(empty)',
+      checkedAtIso,
+      aRecords: [],
+      cnameRecords: [],
+      dnsStatus: 'Lookup Error',
+      httpReachable: false,
+      httpLatencyMs: 0,
+      httpNote: 'No domain hostname provided.',
+    };
+  }
+
+  let aRecords: string[] = [];
+  let cnameRecords: string[] = [];
+  let dnsStatus: DomainDnsDiagnostic['dnsStatus'] = 'NXDOMAIN / Missing';
+
+  try {
+    const [aRes, cnameRes] = await Promise.all([
+      fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanedHost)}&type=A`),
+      fetch(`https://dns.google/resolve?name=${encodeURIComponent(cleanedHost)}&type=CNAME`),
+    ]);
+    const aJson = (await aRes.json()) as { Status?: number; Answer?: Array<{ type: number; data: string }> };
+    const cnameJson = (await cnameRes.json()) as { Status?: number; Answer?: Array<{ type: number; data: string }> };
+
+    aRecords = (aJson.Answer || []).filter((r) => r.type === 1).map((r) => r.data);
+    cnameRecords = (cnameJson.Answer || []).filter((r) => r.type === 5).map((r) => r.data);
+
+    if (aRecords.length > 0 || cnameRecords.length > 0 || aJson.Status === 0) {
+      dnsStatus = aRecords.length > 0 || cnameRecords.length > 0 ? 'Resolved' : 'NXDOMAIN / Missing';
+    }
+  } catch (err) {
+    dnsStatus = 'Lookup Error';
+    return {
+      hostname: cleanedHost,
+      checkedAtIso,
+      aRecords: [],
+      cnameRecords: [],
+      dnsStatus,
+      httpReachable: false,
+      httpLatencyMs: 0,
+      httpNote: err instanceof Error ? err.message : 'DNS lookup request failed.',
+    };
+  }
+
+  const t0 = performance.now();
+  let httpReachable = false;
+  let httpNote = '';
+  try {
+    await fetch(`https://${cleanedHost}`, { mode: 'no-cors', cache: 'no-store' });
+    httpReachable = true;
+    httpNote = 'HTTPS TLS handshake succeeded (opaque browser no-cors probe).';
+  } catch (err) {
+    httpReachable = false;
+    httpNote = err instanceof Error ? `HTTPS probe failed: ${err.message}` : 'Host unreachable over HTTPS.';
+  }
+  const httpLatencyMs = Math.round(performance.now() - t0);
+
+  return {
+    hostname: cleanedHost,
+    checkedAtIso,
+    aRecords,
+    cnameRecords,
+    dnsStatus,
+    httpReachable,
+    httpLatencyMs,
+    httpNote,
+  };
+}
+
+export async function dispatchSignedWebhookTest(params: {
+  url: string;
+  secret: string;
+  payload: Record<string, unknown>;
+}): Promise<WebhookDispatchDiagnostic> {
+  const sentAtIso = new Date().toISOString();
+  const bodyString = JSON.stringify({ ...params.payload, sentAtIso });
+
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(params.secret || 'gadolyo_webhook_secret'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, encoder.encode(bodyString));
+  const sigHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const signatureHeader = `sha256=${sigHex}`;
+
+  const t0 = performance.now();
+  try {
+    const res = await fetch(params.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Gadolyo-Signature': signatureHeader,
+        'X-Gadolyo-Event': String(params.payload.event || 'wms.ping'),
+      },
+      body: bodyString,
+    });
+    const latencyMs = Math.round(performance.now() - t0);
+    let preview = '';
+    try {
+      preview = (await res.text()).slice(0, 240);
+    } catch {
+      preview = '(no response body)';
+    }
+    return {
+      url: params.url,
+      sentAtIso,
+      signatureHeader,
+      delivered: res.ok,
+      httpStatus: res.status,
+      latencyMs,
+      responsePreview: preview || `HTTP ${res.status} ${res.statusText}`,
+    };
+  } catch (err) {
+    const latencyMs = Math.round(performance.now() - t0);
+    return {
+      url: params.url,
+      sentAtIso,
+      signatureHeader,
+      delivered: false,
+      httpStatus: null,
+      latencyMs,
+      responsePreview:
+        err instanceof Error
+          ? `${err.message} (Check endpoint HTTPS availability and CORS headers on the receiving server)`
+          : 'Network error dispatching webhook.',
+    };
+  }
+}
+
 

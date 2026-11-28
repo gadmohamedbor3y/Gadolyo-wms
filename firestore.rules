@@ -391,7 +391,7 @@ service cloud.firestore {
           'weightLbs', 'onHand', 'reserved', 'reorderPoint', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'tenantId', 'sku', 'title', 'barcode', 'category', 'imageUrl',
+          'tenantId', 'sku', 'title', 'barcode', 'category', 'imageUrl', 'imageFileName', 'location',
           'warehouseId', 'warehouseCode', 'primaryBin', 'unitCost', 'unitPrice',
           'weightLbs', 'onHand', 'reserved', 'reorderPoint', 'createdAt', 'updatedAt'
         ]) &&
@@ -402,6 +402,8 @@ service cloud.firestore {
         data.barcode is string && data.barcode.size() >= 2 && data.barcode.size() <= 64 &&
         data.category is string && data.category.size() >= 2 && data.category.size() <= 48 &&
         data.imageUrl is string && data.imageUrl.size() <= 300 &&
+        (!data.keys().hasAny(['imageFileName']) || (data.imageFileName is string && data.imageFileName.size() <= 160)) &&
+        (!data.keys().hasAny(['location']) || (data.location is string && data.location.size() <= 120)) &&
         isValidId(data.warehouseId) &&
         data.warehouseCode is string && data.warehouseCode.size() >= 2 && data.warehouseCode.size() <= 24 &&
         data.primaryBin is string && data.primaryBin.size() >= 2 && data.primaryBin.size() <= 32 &&
@@ -466,18 +468,29 @@ service cloud.firestore {
           'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'tenantId', 'poNumber', 'supplierName', 'warehouseId', 'warehouseCode',
-          'expectedDate', 'itemsSummary', 'targetSku', 'targetBin', 'totalUnits',
+          'tenantId', 'poNumber', 'supplierName', 'fromParty', 'toParty', 'warehouseId', 'warehouseCode',
+          'expectedDate', 'itemsSummary', 'lineItems', 'targetSku', 'targetBin', 'totalUnits',
           'receivedUnits', 'status', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.tenantId) &&
         data.tenantId == tenantId &&
         data.poNumber is string && data.poNumber.size() >= 3 && data.poNumber.size() <= 40 &&
         data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 100 &&
+        (!data.keys().hasAny(['fromParty']) || (data.fromParty is string && data.fromParty.size() <= 100)) &&
+        (!data.keys().hasAny(['toParty']) || (data.toParty is string && data.toParty.size() <= 100)) &&
         isValidId(data.warehouseId) &&
         data.warehouseCode is string && data.warehouseCode.size() >= 2 && data.warehouseCode.size() <= 24 &&
         data.expectedDate is string && data.expectedDate.size() >= 4 && data.expectedDate.size() <= 24 &&
         data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 200 &&
+        (!data.keys().hasAny(['lineItems']) || (
+          data.lineItems is list &&
+          data.lineItems.size() <= 30 &&
+          (data.lineItems.size() == 0 || (
+            data.lineItems[0] is map &&
+            data.lineItems[0].sku is string && data.lineItems[0].sku.size() <= 48 &&
+            data.lineItems[0].quantity is number && data.lineItems[0].quantity >= 1
+          ))
+        )) &&
         (!data.keys().hasAny(['targetSku']) || (data.targetSku is string && data.targetSku.size() <= 48)) &&
         (!data.keys().hasAny(['targetBin']) || (data.targetBin is string && data.targetBin.size() <= 32)) &&
         data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 1000000 &&
@@ -570,6 +583,30 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTenantApiKey(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'name', 'brandName', 'keyPrefix', 'keyHash', 'scopes',
+          'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'name', 'brandName', 'keyPrefix', 'keyHash', 'scopes',
+          'webhookCallbackUrl', 'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.brandName is string && data.brandName.size() >= 2 && data.brandName.size() <= 80 &&
+        data.keyPrefix is string && data.keyPrefix.size() >= 6 && data.keyPrefix.size() <= 24 &&
+        data.keyHash is string && data.keyHash.size() >= 32 && data.keyHash.size() <= 128 &&
+        data.scopes is list && data.scopes.size() >= 1 && data.scopes.size() <= 8 &&
+        data.scopes[0] is string &&
+        (!data.keys().hasAny(['webhookCallbackUrl']) || (data.webhookCallbackUrl is string && data.webhookCallbackUrl.size() <= 240)) &&
+        data.status in ['Active', 'Revoked'] &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidAuditLog(data, tenantId) {
       return data.keys().hasAll([
           'tenantId', 'actorUid', 'actorName', 'actionType', 'entityType',
@@ -584,10 +621,130 @@ service cloud.firestore {
         isValidId(data.actorUid) &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
         data.actionType is string && data.actionType.size() >= 2 && data.actionType.size() <= 48 &&
-        data.entityType in ['Tenant', 'Member', 'Warehouse', 'Bin', 'Inventory', 'Order', 'InboundPO', 'Return', 'Transfer', 'Integration'] &&
+        data.entityType in ['Tenant', 'Member', 'Warehouse', 'Bin', 'Inventory', 'Order', 'InboundPO', 'Return', 'Transfer', 'Integration', 'ApiKey', 'Shipment', 'Hold', 'Support', 'Rule'] &&
         data.entityLabel is string && data.entityLabel.size() >= 1 && data.entityLabel.size() <= 120 &&
         data.details is string && data.details.size() >= 1 && data.details.size() <= 300 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidShipmentManifest(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'manifestNumber', 'scanDate', 'carrierCompany', 'courierRepName',
+          'courierRepPhone', 'signatureDataUrl', 'status', 'scannedItems', 'blockedAttempts',
+          'totalPackages', 'handedOverAtIso', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'manifestNumber', 'scanDate', 'carrierCompany', 'courierRepName',
+          'courierRepPhone', 'signatureDataUrl', 'status', 'scannedItems', 'blockedAttempts',
+          'totalPackages', 'handedOverAtIso', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.manifestNumber is string && data.manifestNumber.size() >= 3 && data.manifestNumber.size() <= 40 &&
+        data.scanDate is string && data.scanDate.size() >= 8 && data.scanDate.size() <= 20 &&
+        data.carrierCompany is string && data.carrierCompany.size() >= 2 && data.carrierCompany.size() <= 80 &&
+        data.courierRepName is string && data.courierRepName.size() <= 100 &&
+        data.courierRepPhone is string && data.courierRepPhone.size() <= 40 &&
+        data.signatureDataUrl is string && data.signatureDataUrl.size() <= 35000 &&
+        data.status in ['Scanning', 'Handed Over'] &&
+        data.scannedItems is list && data.scannedItems.size() <= 150 &&
+        (data.scannedItems.size() == 0 || (
+          data.scannedItems[0] is map &&
+          data.scannedItems[0].trackingNumber is string &&
+          data.scannedItems[0].trackingNumber.size() >= 2 &&
+          data.scannedItems[0].trackingNumber.size() <= 64
+        )) &&
+        data.blockedAttempts is list && data.blockedAttempts.size() <= 60 &&
+        (data.blockedAttempts.size() == 0 || (
+          data.blockedAttempts[0] is map &&
+          data.blockedAttempts[0].trackingNumber is string &&
+          data.blockedAttempts[0].trackingNumber.size() <= 64
+        )) &&
+        data.totalPackages is number && data.totalPackages >= 0 && data.totalPackages <= 150 &&
+        data.handedOverAtIso is string && data.handedOverAtIso.size() <= 40 &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShipmentHoldEntry(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'trackingNumber', 'orderId', 'orderNumber', 'category',
+          'reason', 'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'trackingNumber', 'orderId', 'orderNumber', 'category',
+          'reason', 'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.trackingNumber is string && data.trackingNumber.size() >= 2 && data.trackingNumber.size() <= 64 &&
+        data.orderId is string && data.orderId.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.category in ['Fraud', 'Address', 'Cancelled', 'Payment', 'Damage', 'CS Request'] &&
+        data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 240 &&
+        data.status in ['Active', 'Released'] &&
+        isValidId(data.createdByUid) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'ticketNumber', 'orderId', 'orderNumber', 'trackingNumber',
+          'customerName', 'customerContact', 'category', 'priority', 'status',
+          'resolution', 'subject', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'ticketNumber', 'orderId', 'orderNumber', 'trackingNumber',
+          'customerName', 'customerContact', 'category', 'priority', 'status',
+          'resolution', 'subject', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.ticketNumber is string && data.ticketNumber.size() >= 3 && data.ticketNumber.size() <= 40 &&
+        data.orderId is string && data.orderId.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.trackingNumber is string && data.trackingNumber.size() <= 64 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.customerContact is string && data.customerContact.size() <= 120 &&
+        data.category in ['Lost in Transit', 'Damaged', 'Wrong Item', 'Late Delivery', 'Address Hold', 'Refund / Reship'] &&
+        data.priority in ['Normal', 'High', 'Urgent'] &&
+        data.status in ['Open', 'Investigating', 'Waiting Carrier', 'Resolved', 'Closed'] &&
+        data.resolution in ['None', 'Put On Hold', 'Reshipped', 'Refunded', 'Carrier Claim'] &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140 &&
+        data.notes is list && data.notes.size() <= 40 &&
+        (data.notes.size() == 0 || (
+          data.notes[0] is map &&
+          data.notes[0].text is string &&
+          data.notes[0].text.size() <= 300
+        )) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFulfillmentRule(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'name', 'enabled', 'conditionField', 'conditionValue',
+          'actionType', 'actionValue', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'name', 'enabled', 'conditionField', 'conditionValue',
+          'actionType', 'actionValue', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.tenantId == tenantId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.enabled is bool &&
+        data.conditionField in ['country', 'channel', 'priority', 'minValue', 'minUnits'] &&
+        data.conditionValue is string && data.conditionValue.size() >= 1 && data.conditionValue.size() <= 80 &&
+        data.actionType in ['assign_carrier', 'assign_warehouse', 'require_signature', 'auto_hold'] &&
+        data.actionValue is string && data.actionValue.size() >= 1 && data.actionValue.size() <= 80 &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -1040,11 +1197,11 @@ service cloud.firestore {
           incoming().updatedAt == request.time && (
             isAdmin() ||
             (isTenantManager(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'barcode', 'category', 'imageUrl', 'warehouseId', 'warehouseCode',
+              'title', 'barcode', 'category', 'imageUrl', 'imageFileName', 'location', 'warehouseId', 'warehouseCode',
               'primaryBin', 'unitCost', 'unitPrice', 'weightLbs', 'onHand', 'reserved', 'reorderPoint', 'updatedAt'
             ])) ||
             (isTenantOperator(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
-              'onHand', 'reserved', 'primaryBin', 'updatedAt'
+              'onHand', 'reserved', 'primaryBin', 'location', 'updatedAt'
             ]))
           );
 
@@ -1120,10 +1277,10 @@ service cloud.firestore {
             isAdmin() ||
             (existing().status != 'Completed' && (
               (isTenantOperator(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
-                'receivedUnits', 'status', 'targetSku', 'targetBin', 'updatedAt'
+                'receivedUnits', 'status', 'targetSku', 'targetBin', 'lineItems', 'updatedAt'
               ])) ||
               (isTenantManager(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
-                'supplierName', 'expectedDate', 'itemsSummary', 'targetSku', 'targetBin',
+                'supplierName', 'fromParty', 'toParty', 'expectedDate', 'itemsSummary', 'lineItems', 'targetSku', 'targetBin',
                 'totalUnits', 'receivedUnits', 'status', 'updatedAt'
               ]))
             ))
@@ -1222,6 +1379,162 @@ service cloud.firestore {
           ])));
 
         allow delete: if isValidId(tenantId) && isValidId(integrationId) && (isTenantManager(tenantId) || isAdmin());
+      }
+
+      // --- Tenant Brand API Keys (/tenants/{tenantId}/apiKeys/{keyId}) ---
+      match /apiKeys/{keyId} {
+        allow get: if isValidId(tenantId) && isValidId(keyId) && (isTenantManager(tenantId) || isAdmin());
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (isTenantManager(tenantId) || isVerifiedAdminEmail());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(keyId) &&
+          isValidTenantApiKey(incoming(), tenantId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().status == 'Active' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantManager(tenantId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(keyId) &&
+          isValidTenantApiKey(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().keyPrefix == existing().keyPrefix &&
+          incoming().keyHash == existing().keyHash &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isTenantManager(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'brandName', 'scopes', 'webhookCallbackUrl', 'status', 'updatedAt'
+          ])));
+
+        allow delete: if isValidId(tenantId) && isValidId(keyId) && (isTenantManager(tenantId) || isAdmin());
+      }
+
+      // --- Shipment Manifests (/tenants/{tenantId}/shipmentManifests/{manifestId}) ---
+      match /shipmentManifests/{manifestId} {
+        allow get: if isValidId(tenantId) && isValidId(manifestId) && (isActiveTenantMember(tenantId) || isAdmin());
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (isActiveTenantMember(tenantId) || isVerifiedAdminEmail());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(manifestId) &&
+          isValidShipmentManifest(incoming(), tenantId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantOperator(tenantId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(manifestId) &&
+          isValidShipmentManifest(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().manifestNumber == existing().manifestNumber &&
+          incoming().scanDate == existing().scanDate &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isTenantOperator(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'carrierCompany', 'courierRepName', 'courierRepPhone', 'signatureDataUrl',
+              'status', 'scannedItems', 'blockedAttempts', 'totalPackages', 'handedOverAtIso', 'updatedAt'
+            ]))
+          );
+
+        allow delete: if isValidId(tenantId) && isValidId(manifestId) && (isTenantManager(tenantId) || isAdmin());
+      }
+
+      // --- Shipment Hold List (/tenants/{tenantId}/holdItems/{holdId}) ---
+      match /holdItems/{holdId} {
+        allow get: if isValidId(tenantId) && isValidId(holdId) && (isActiveTenantMember(tenantId) || isAdmin());
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (isActiveTenantMember(tenantId) || isVerifiedAdminEmail());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(holdId) &&
+          isValidShipmentHoldEntry(incoming(), tenantId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().status == 'Active' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantOperator(tenantId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(holdId) &&
+          isValidShipmentHoldEntry(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().trackingNumber == existing().trackingNumber &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isTenantOperator(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'category', 'reason', 'status', 'updatedAt'
+          ])));
+
+        allow delete: if isValidId(tenantId) && isValidId(holdId) && (isTenantManager(tenantId) || isAdmin());
+      }
+
+      // --- Customer Support Tickets (/tenants/{tenantId}/supportTickets/{ticketId}) ---
+      match /supportTickets/{ticketId} {
+        allow get: if isValidId(tenantId) && isValidId(ticketId) && (isActiveTenantMember(tenantId) || isAdmin());
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (isActiveTenantMember(tenantId) || isVerifiedAdminEmail());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(ticketId) &&
+          isValidSupportTicket(incoming(), tenantId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantOperator(tenantId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(ticketId) &&
+          isValidSupportTicket(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ticketNumber == existing().ticketNumber &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isTenantOperator(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'priority', 'status', 'resolution', 'notes', 'updatedAt'
+          ])));
+
+        allow delete: if isValidId(tenantId) && isValidId(ticketId) && (isTenantManager(tenantId) || isAdmin());
+      }
+
+      // --- Fulfillment Automation Rules (/tenants/{tenantId}/automationRules/{ruleId}) ---
+      match /automationRules/{ruleId} {
+        allow get: if isValidId(tenantId) && isValidId(ruleId) && (isActiveTenantMember(tenantId) || isAdmin());
+        allow list: if isSignedIn() && existing().tenantId == tenantId && (isActiveTenantMember(tenantId) || isVerifiedAdminEmail());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(ruleId) &&
+          isValidFulfillmentRule(incoming(), tenantId) &&
+          incoming().createdByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isTenantManager(tenantId) || isAdmin());
+
+        allow update: if isVerifiedUser() &&
+          isValidId(tenantId) &&
+          isValidId(ruleId) &&
+          isValidFulfillmentRule(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (isAdmin() || (isTenantManager(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'enabled', 'conditionField', 'conditionValue', 'actionType', 'actionValue', 'updatedAt'
+          ])));
+
+        allow delete: if isValidId(tenantId) && isValidId(ruleId) && (isTenantManager(tenantId) || isAdmin());
       }
 
       // --- Immutable Audit Logs (/tenants/{tenantId}/auditLogs/{logId}) ---

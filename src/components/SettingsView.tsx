@@ -1,23 +1,49 @@
 import { useState, type FormEvent } from 'react';
-import { Check, Copy, Download, History, Link2, Pause, Play, Plus, Save, Trash2, Webhook } from 'lucide-react';
+import {
+  Check,
+  Code2,
+  Copy,
+  Download,
+  History,
+  KeyRound,
+  Link2,
+  Pause,
+  Play,
+  Plus,
+  Save,
+  Send,
+  ShieldAlert,
+  Terminal,
+  Trash2,
+  Webhook,
+} from 'lucide-react';
 import { getCopy } from '../i18n';
 import {
   createOrder,
+  createTenantApiKey,
+  deleteTenantApiKey,
   deleteTenantIntegration,
+  dispatchSignedWebhookTest,
+  executeBrandApiRequest,
   saveTenantIntegration,
+  toggleTenantApiKeyStatus,
   toggleTenantIntegration,
   updateTenantSettings,
+  type BrandApiEndpoint,
 } from '../services/wmsService';
 import type {
+  ApiKeyScope,
   AuditLog,
   IntegrationProvider,
   InventoryItem,
   Language,
   PlatformPublicConfig,
   Tenant,
+  TenantApiKey,
   TenantIntegration,
   TenantPlan,
   Warehouse,
+  WebhookDispatchDiagnostic,
 } from '../types/wms';
 import { downloadCsv } from '../utils/exportCsv';
 import { StatusIndicator } from './StatusIndicator';
@@ -31,9 +57,79 @@ interface SettingsViewProps {
   canManage: boolean;
   auditLogs: AuditLog[];
   integrations: TenantIntegration[];
+  apiKeys: TenantApiKey[];
   warehouses: Warehouse[];
   inventory: InventoryItem[];
   publicConfig?: PlatformPublicConfig;
+}
+
+const ALL_API_SCOPES: Array<{ scope: ApiKeyScope; label: string }> = [
+  { scope: 'inventory:read', label: 'inventory:read' },
+  { scope: 'inventory:write', label: 'inventory:write' },
+  { scope: 'orders:read', label: 'orders:read' },
+  { scope: 'orders:write', label: 'orders:write' },
+  { scope: 'inbound:write', label: 'inbound:write' },
+  { scope: 'webhooks:receive', label: 'webhooks:receive' },
+];
+
+function defaultApiPayloadForEndpoint(endpoint: BrandApiEndpoint, whCode: string, sampleSku: string): string {
+  switch (endpoint) {
+    case 'GET /v1/inventory':
+      return '';
+    case 'POST /v1/inventory/bulk':
+      return JSON.stringify(
+        {
+          warehouseCode: whCode,
+          items: [
+            {
+              sku: sampleSku || 'GAD-API-101',
+              title: 'Brand Synced Item',
+              primaryBin: 'A-01-R01',
+              location: 'Zone A · Shelf 1',
+              onHand: 75,
+              reorderPoint: 15,
+              unitPrice: 59.0,
+            },
+          ],
+        },
+        null,
+        2
+      );
+    case 'POST /v1/orders':
+      return JSON.stringify(
+        {
+          customerName: 'Partner Storefront Order',
+          shippingCity: 'Cairo',
+          shippingCountry: 'Egypt',
+          warehouseCode: whCode,
+          sku: sampleSku || 'GAD-AUD-101',
+          quantity: 1,
+          carrier: 'Aramex',
+        },
+        null,
+        2
+      );
+    case 'POST /v1/inbound':
+      return JSON.stringify(
+        {
+          fromParty: 'Brand Supplier Co.',
+          toParty: 'Cairo Main Hub',
+          warehouseCode: whCode,
+          expectedDate: new Date().toISOString().slice(0, 10),
+          lineItems: [
+            {
+              sku: sampleSku || 'GAD-AUD-101',
+              title: 'Restock Shipment',
+              quantity: 40,
+              receivedQty: 0,
+              targetBin: 'A-01-R01',
+            },
+          ],
+        },
+        null,
+        2
+      );
+  }
 }
 
 export function SettingsView({
@@ -45,6 +141,7 @@ export function SettingsView({
   canManage,
   auditLogs,
   integrations,
+  apiKeys,
   warehouses,
   inventory,
   publicConfig,
@@ -70,6 +167,50 @@ export function SettingsView({
   const [autoDeductStock, setAutoDeductStock] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [intBusy, setIntBusy] = useState(false);
+
+  // Brand APIs & Access Keys state
+  const [apiKeyBrand, setApiKeyBrand] = useState('');
+  const [apiKeyName, setApiKeyName] = useState('');
+  const [apiKeyCallback, setApiKeyCallback] = useState('');
+  const [apiKeyScopes, setApiKeyScopes] = useState<ApiKeyScope[]>([
+    'inventory:read',
+    'inventory:write',
+    'orders:write',
+    'inbound:write',
+  ]);
+  const [issuedRawKey, setIssuedRawKey] = useState<string | null>(null);
+  const [apiBusy, setApiBusy] = useState(false);
+
+  // Interactive Brand API Runner state
+  const [runnerEndpoint, setRunnerEndpoint] = useState<BrandApiEndpoint>('GET /v1/inventory');
+  const [runnerKey, setRunnerKey] = useState('');
+  const [runnerBody, setRunnerBody] = useState('');
+  const [runnerBusy, setRunnerBusy] = useState(false);
+  const [runnerResult, setRunnerResult] = useState<{ status: number; body: Record<string, unknown> } | null>(null);
+  const [webhookPingResult, setWebhookPingResult] = useState<WebhookDispatchDiagnostic | null>(null);
+
+  async function handlePingWebhookEndpoint(url: string, secret: string, event: string) {
+    setIntBusy(true);
+    setErrorMsg('');
+    setSavedNote('');
+    try {
+      const res = await dispatchSignedWebhookTest({
+        url,
+        secret,
+        payload: {
+          event,
+          tenantId: tenant.tenantId,
+          tenantSlug: tenant.slug,
+          source: 'gadolyo-wms',
+        },
+      });
+      setWebhookPingResult(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to ping webhook endpoint.');
+    } finally {
+      setIntBusy(false);
+    }
+  }
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -190,6 +331,68 @@ export function SettingsView({
       ['Event', 'Entity Type', 'Entity', 'Actor', 'Details'],
       auditLogs.map((log) => [log.actionType, log.entityType, log.entityLabel, log.actorName, log.details])
     );
+  }
+
+  function toggleScopeSelection(scope: ApiKeyScope) {
+    setApiKeyScopes((prev) =>
+      prev.includes(scope) ? (prev.length > 1 ? prev.filter((s) => s !== scope) : prev) : [...prev, scope]
+    );
+  }
+
+  async function handleCreateApiKey(e: FormEvent) {
+    e.preventDefault();
+    if (!canManage || !apiKeyBrand.trim() || !apiKeyName.trim()) return;
+    setApiBusy(true);
+    setErrorMsg('');
+    setSavedNote('');
+    try {
+      const { rawKey } = await createTenantApiKey({
+        tenantId: tenant.tenantId,
+        brandName: apiKeyBrand.trim(),
+        name: apiKeyName.trim(),
+        scopes: apiKeyScopes,
+        webhookCallbackUrl: apiKeyCallback.trim() || undefined,
+        actorUid,
+        actorName,
+      });
+      setIssuedRawKey(rawKey);
+      setRunnerKey(rawKey);
+      setApiKeyBrand('');
+      setApiKeyName('');
+      setApiKeyCallback('');
+      setSavedNote('Brand API key created. Copy the secret key now — only its SHA-256 hash is stored.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to create Brand API key.');
+    } finally {
+      setApiBusy(false);
+    }
+  }
+
+  async function handleRunBrandApi(e: FormEvent) {
+    e.preventDefault();
+    setRunnerBusy(true);
+    setErrorMsg('');
+    try {
+      const res = await executeBrandApiRequest({
+        tenantId: tenant.tenantId,
+        rawApiKey: runnerKey,
+        endpoint: runnerEndpoint,
+        bodyJson: runnerBody,
+        apiKeys,
+        inventory,
+        warehouses,
+        actorUid,
+        actorName,
+      });
+      setRunnerResult(res);
+    } catch (err) {
+      setRunnerResult({
+        status: 500,
+        body: { error: 'Execution Error', message: err instanceof Error ? err.message : 'Request failed' },
+      });
+    } finally {
+      setRunnerBusy(false);
+    }
   }
 
   return (
@@ -421,11 +624,19 @@ export function SettingsView({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      disabled={intBusy || !integ.webhookUrl.startsWith('http')}
+                      onClick={() => void handlePingWebhookEndpoint(integ.webhookUrl, integ.webhookSecret, 'wms.storefront.ping')}
+                      className="px-2.5 py-1.5 rounded-md border border-indigo-200 dark:border-indigo-900 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Ping Live URL
+                    </button>
+                    <button
+                      type="button"
                       disabled={intBusy || integ.status !== 'Connected'}
                       onClick={() => void handleSimulateWebhookOrder(integ)}
                       className="px-2.5 py-1.5 rounded-md border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                     >
-                      {isAr ? 'محاكاة طلب Webhook' : 'Simulate Webhook Order'}
+                      {isAr ? 'محاكاة طلب Webhook' : 'Ingest Test Order'}
                     </button>
                     <button
                       type="button"
@@ -464,6 +675,343 @@ export function SettingsView({
               ))}
             </div>
           )}
+          {webhookPingResult && (
+            <div className="rounded-lg bg-slate-950 text-slate-100 p-3 text-[11px] font-mono space-y-1 border border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  POST {webhookPingResult.url} →{' '}
+                  <strong className={webhookPingResult.delivered ? 'text-emerald-400' : 'text-rose-400'}>
+                    {webhookPingResult.httpStatus ? `HTTP ${webhookPingResult.httpStatus}` : 'Network / CORS Error'}
+                  </strong>{' '}
+                  ({webhookPingResult.latencyMs}ms)
+                </span>
+                <span className="text-slate-400 truncate max-w-xs">{webhookPingResult.signatureHeader}</span>
+              </div>
+              <div className="text-slate-300 truncate">{webhookPingResult.responsePreview}</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Brand APIs & Access Keys */}
+      {canManage && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <div>
+                <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
+                  Brand APIs & Access Keys
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Issue scoped API keys so external brands, ERPs, and storefronts can integrate directly with your WMS.
+                </p>
+              </div>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-slate-500">{apiKeys.length} keys issued</span>
+          </div>
+
+          {issuedRawKey && (
+            <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>Copy this Brand API secret now — it will never be displayed again</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIssuedRawKey(null)}
+                  className="text-[11px] font-medium text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="flex-1 min-w-[220px] px-3 py-2 rounded bg-white dark:bg-slate-950 border border-amber-200 dark:border-amber-900 text-xs font-mono text-slate-900 dark:text-white break-all">
+                  {issuedRawKey}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopySecret('issued-raw-key', issuedRawKey)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {copiedId === 'issued-raw-key' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedId === 'issued-raw-key' ? 'Copied' : 'Copy Secret'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Issue New Brand API Key Form */}
+          <form
+            onSubmit={handleCreateApiKey}
+            className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-3"
+          >
+            <div className="grid sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Brand / Partner Name</label>
+                <input
+                  type="text"
+                  required
+                  value={apiKeyBrand}
+                  onChange={(e) => setApiKeyBrand(e.target.value)}
+                  placeholder="e.g. Nike MENA / Noon Brand"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Key Label</label>
+                <input
+                  type="text"
+                  required
+                  value={apiKeyName}
+                  onChange={(e) => setApiKeyName(e.target.value)}
+                  placeholder="e.g. ERP Production Connector"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Brand Webhook Callback (Optional)</label>
+                <input
+                  type="url"
+                  value={apiKeyCallback}
+                  onChange={(e) => setApiKeyCallback(e.target.value)}
+                  placeholder="https://brand-erp.com/wms-events"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Scopes:</span>
+                {ALL_API_SCOPES.map(({ scope, label }) => {
+                  const checked = apiKeyScopes.includes(scope);
+                  return (
+                    <label
+                      key={scope}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono cursor-pointer ${
+                        checked
+                          ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleScopeSelection(scope)}
+                        className="sr-only"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <button
+                type="submit"
+                disabled={apiBusy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Issue Brand API Key
+              </button>
+            </div>
+          </form>
+
+          {/* Existing Issued Brand API Keys List */}
+          {apiKeys.length > 0 && (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              {apiKeys.map((k) => (
+                <div
+                  key={k.id}
+                  className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs bg-white dark:bg-slate-900"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white">{k.brandName}</span>
+                      <span className="text-slate-500 dark:text-slate-400">· {k.name}</span>
+                      <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                        {k.keyPrefix}••••••••
+                      </code>
+                      <StatusIndicator
+                        label={k.status}
+                        tone={k.status === 'Active' ? 'emerald' : 'rose'}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {k.scopes.map((sc) => (
+                        <span
+                          key={sc}
+                          className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-[10px] text-slate-600 dark:text-slate-300"
+                        >
+                          {sc}
+                        </span>
+                      ))}
+                      {k.webhookCallbackUrl && (
+                        <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400 ms-1 truncate">
+                          ↳ {k.webhookCallbackUrl}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={apiBusy}
+                      onClick={() =>
+                        void toggleTenantApiKeyStatus({
+                          tenantId: tenant.tenantId,
+                          apiKey: k,
+                          actorUid,
+                          actorName,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {k.status === 'Active' ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                      {k.status === 'Active' ? 'Revoke' : 'Reactivate'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={apiBusy}
+                      onClick={() =>
+                        void deleteTenantApiKey({
+                          tenantId: tenant.tenantId,
+                          apiKey: k,
+                          actorUid,
+                          actorName,
+                        })
+                      }
+                      aria-label="Delete API key"
+                      className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Brand API Docs & Live Sandbox Runner */}
+          <div className="grid lg:grid-cols-2 gap-4">
+            {/* Copyable Integration Snippets */}
+            <div className="p-4 rounded-lg bg-slate-950 text-slate-100 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Code2 className="w-4 h-4 text-blue-400" />
+                  <span>REST API Quickstart ({baseDomain})</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopySecret(
+                      'curl-snippet',
+                      `curl -X POST "https://${baseDomain}/api/v1/orders" \\\n  -H "Authorization: Bearer YOUR_GDL_LIVE_KEY" \\\n  -H "X-Tenant-ID: ${tenant.tenantId}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"customerName":"Brand Order","warehouseCode":"${warehouses[0]?.code || 'US-EAST-1'}","sku":"${inventory[0]?.sku || 'GAD-AUD-101'}","quantity":1}'`
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-slate-200 cursor-pointer"
+                >
+                  {copiedId === 'curl-snippet' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'curl-snippet' ? 'Copied' : 'Copy cURL'}
+                </button>
+              </div>
+              <pre className="text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed">
+{`Base URL: https://${baseDomain}/api/v1
+Headers:
+  Authorization: Bearer <gdl_live_...>
+  X-Tenant-ID: ${tenant.tenantId}
+
+Endpoints:
+  GET  /v1/inventory       (inventory:read)
+  POST /v1/inventory/bulk  (inventory:write)
+  POST /v1/orders          (orders:write)
+  POST /v1/inbound         (inbound:write)`}
+              </pre>
+            </div>
+
+            {/* Interactive Live Brand API Runner */}
+            <form
+              onSubmit={handleRunBrandApi}
+              className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                  <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>Live Brand API Sandbox Runner</span>
+                </div>
+                <button
+                  type="submit"
+                  disabled={runnerBusy}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3 h-3" />
+                  Run Request
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2">
+                <select
+                  value={runnerEndpoint}
+                  onChange={(e) => {
+                    const ep = e.target.value as BrandApiEndpoint;
+                    setRunnerEndpoint(ep);
+                    setRunnerBody(
+                      defaultApiPayloadForEndpoint(
+                        ep,
+                        warehouses[0]?.code || 'US-EAST-1',
+                        inventory[0]?.sku || 'GAD-AUD-101'
+                      )
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                >
+                  <option value="GET /v1/inventory">GET /v1/inventory</option>
+                  <option value="POST /v1/inventory/bulk">POST /v1/inventory/bulk</option>
+                  <option value="POST /v1/orders">POST /v1/orders</option>
+                  <option value="POST /v1/inbound">POST /v1/inbound</option>
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={runnerKey}
+                  onChange={(e) => setRunnerKey(e.target.value)}
+                  placeholder="Paste gdl_live_... secret key"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                />
+              </div>
+
+              {runnerEndpoint !== 'GET /v1/inventory' && (
+                <textarea
+                  rows={4}
+                  value={runnerBody}
+                  onChange={(e) => setRunnerBody(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono"
+                />
+              )}
+
+              {runnerResult && (
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 p-2.5 space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span>Response Status</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                        runnerResult.status >= 200 && runnerResult.status < 300
+                          ? 'bg-emerald-900/70 text-emerald-300'
+                          : 'bg-rose-900/70 text-rose-300'
+                      }`}
+                    >
+                      HTTP {runnerResult.status}
+                    </span>
+                  </div>
+                  <pre className="text-[11px] font-mono text-slate-300 max-h-36 overflow-auto">
+                    {JSON.stringify(runnerResult.body, null, 2)}
+                  </pre>
+                </div>
+              )}
+            </form>
+          </div>
         </div>
       )}
 

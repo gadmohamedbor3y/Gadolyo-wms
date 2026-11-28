@@ -2,9 +2,11 @@ import {
   ArrowDownToLine,
   Building2,
   ChevronDown,
+  Headphones,
   LayoutDashboard,
   Package,
   Plus,
+  ScanBarcode,
   Settings,
   Shield,
   ShoppingCart,
@@ -61,9 +63,11 @@ export function Sidebar({
         items: [
           { id: 'overview', label: t.navOverview, icon: LayoutDashboard },
           { id: 'orders', label: t.navOrders, icon: ShoppingCart },
+          { id: 'shipments', label: t.navShipments, icon: ScanBarcode },
           { id: 'inventory', label: t.navInventory, icon: Package },
           { id: 'warehouses', label: t.navWarehouses, icon: WarehouseIcon },
           { id: 'inbound', label: t.navInbound, icon: ArrowDownToLine },
+          { id: 'support', label: t.navSupport, icon: Headphones },
         ],
       },
       {

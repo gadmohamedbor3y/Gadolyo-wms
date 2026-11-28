@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -8,13 +8,19 @@ import {
   Clock,
   Copy,
   Download,
+  FileSpreadsheet,
+  FolderOpen,
   History,
+  Image as ImageIcon,
+  MapPin,
   Package,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -22,12 +28,24 @@ import { getCopy } from '../i18n';
 import {
   adjustInventoryStock,
   applyGlobalInventoryThreshold,
+  bulkUpsertInventoryItems,
   createInventoryItem,
   deleteInventoryItem,
   fetchSkuAuditLogs,
+  type BulkInventoryRowInput,
 } from '../services/wmsService';
 import type { AuditLog, InventoryItem, Language, Warehouse } from '../types/wms';
 import { downloadCsv } from '../utils/exportCsv';
+import {
+  clearLocalImageVault,
+  indexSelectedFiles,
+  pickAndIndexDirectory,
+  resolveItemLocalImage,
+  restoreLocalImageVault,
+  revokeVaultEntries,
+  supportsDirectoryPicker,
+  type LocalImageVaultState,
+} from '../utils/localImageVault';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { PrintDocumentModal } from './PrintDocumentModal';
 import { StatusIndicator } from './StatusIndicator';
@@ -56,6 +74,30 @@ interface InventoryCatalogViewProps {
   alertIntent?: InventoryAlertIntent | null;
 }
 
+function splitCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
 export function InventoryCatalogView({
   lang,
   tenantId,
@@ -74,6 +116,7 @@ export function InventoryCatalogView({
   const isAr = lang === 'ar';
 
   const [addModal, setAddModal] = useState(false);
+  const [bulkModal, setBulkModal] = useState(false);
   const [adjustTarget, setAdjustTarget] = useState<InventoryItem | null>(null);
   const [historyTarget, setHistoryTarget] = useState<InventoryItem | null>(null);
   const [printItem, setPrintItem] = useState<InventoryItem | null>(null);
@@ -84,6 +127,103 @@ export function InventoryCatalogView({
   const [errorMsg, setErrorMsg] = useState('');
   const [appliedNotice, setAppliedNotice] = useState('');
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+
+  // Local Folder / File Image Vault (Zero DB Storage)
+  const [imageVault, setImageVault] = useState<LocalImageVaultState>({
+    folderName: null,
+    entries: [],
+    needsReconnectPermission: false,
+  });
+  const vaultEntriesRef = useRef(imageVault.entries);
+  const filePickerRef = useRef<HTMLInputElement | null>(null);
+  const folderPickerRef = useRef<HTMLInputElement | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    vaultEntriesRef.current = imageVault.entries;
+  }, [imageVault.entries]);
+
+  useEffect(() => {
+    let active = true;
+    void restoreLocalImageVault(tenantId, false).then((state) => {
+      if (!active) {
+        revokeVaultEntries(state.entries);
+        return;
+      }
+      setImageVault((prev) => {
+        revokeVaultEntries(prev.entries);
+        return state;
+      });
+    });
+    return () => {
+      active = false;
+      revokeVaultEntries(vaultEntriesRef.current);
+    };
+  }, [tenantId]);
+
+  async function handlePickLocalFolder() {
+    setErrorMsg('');
+    try {
+      if (supportsDirectoryPicker()) {
+        const nextState = await pickAndIndexDirectory(tenantId);
+        setImageVault((prev) => {
+          revokeVaultEntries(prev.entries);
+          return nextState;
+        });
+        setAppliedNotice(
+          `Indexed ${nextState.entries.length} local images from folder "${nextState.folderName}" (0 bytes uploaded to DB).`
+        );
+        window.setTimeout(() => setAppliedNotice(''), 4000);
+      } else {
+        folderPickerRef.current?.click();
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setErrorMsg(err instanceof Error ? err.message : 'Could not open local folder.');
+    }
+  }
+
+  async function handleReconnectFolder() {
+    setErrorMsg('');
+    try {
+      const nextState = await restoreLocalImageVault(tenantId, true);
+      setImageVault((prev) => {
+        revokeVaultEntries(prev.entries);
+        return nextState;
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reconnect folder permission.');
+    }
+  }
+
+  async function handleSelectedImageFiles(e: ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setErrorMsg('');
+    try {
+      const nextState = await indexSelectedFiles(tenantId, files);
+      setImageVault((prev) => {
+        revokeVaultEntries(prev.entries);
+        return nextState;
+      });
+      setAppliedNotice(
+        `Indexed ${nextState.entries.length} local image files in browser vault (0 bytes uploaded to DB).`
+      );
+      window.setTimeout(() => setAppliedNotice(''), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to read selected image files.');
+    } finally {
+      e.target.value = '';
+    }
+  }
+
+  async function handleClearVault() {
+    await clearLocalImageVault(tenantId);
+    setImageVault((prev) => {
+      revokeVaultEntries(prev.entries);
+      return { folderName: null, entries: [], needsReconnectPermission: false };
+    });
+  }
 
   // Configurable stock threshold warning state (persisted per tenant)
   const [thresholdMode, setThresholdMode] = useState<ThresholdMode>(() => {
@@ -181,6 +321,8 @@ export function InventoryCatalogView({
         return isAr ? 'تعديل مخزون / جرد' : 'Stock Adjustment';
       case 'SKU_CREATED':
         return isAr ? 'تسجيل الصنف' : 'SKU Registered';
+      case 'BULK_INVENTORY_IMPORT':
+        return 'Bulk Inventory Import';
       case 'THRESHOLD_POLICY_APPLIED':
         return isAr ? 'تحديث الحد الأدنى' : 'Threshold Policy';
       case 'SKU_DELETED':
@@ -197,6 +339,8 @@ export function InventoryCatalogView({
   const [category, setCategory] = useState('Electronics');
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id || '');
   const [primaryBin, setPrimaryBin] = useState('A-01-R01');
+  const [location, setLocation] = useState('');
+  const [imageFileName, setImageFileName] = useState('');
   const [unitCost, setUnitCost] = useState(25);
   const [unitPrice, setUnitPrice] = useState(79);
   const [weightLbs, setWeightLbs] = useState(1.2);
@@ -208,7 +352,25 @@ export function InventoryCatalogView({
   const [adjOnHand, setAdjOnHand] = useState(0);
   const [adjReserved, setAdjReserved] = useState(0);
   const [adjBin, setAdjBin] = useState('');
+  const [adjLocation, setAdjLocation] = useState('');
+  const [adjImageFileName, setAdjImageFileName] = useState('');
   const [adjReorderPoint, setAdjReorderPoint] = useState(0);
+
+  // Bulk Inventory Import State
+  const [bulkRows, setBulkRows] = useState<BulkInventoryRowInput[]>([
+    {
+      sku: '',
+      title: '',
+      warehouseCode: warehouses[0]?.code || '',
+      primaryBin: 'A-01-R01',
+      location: '',
+      onHand: 50,
+      reorderPoint: 20,
+      unitPrice: 49,
+      imageFileName: '',
+    },
+  ]);
+  const [bulkCsvPaste, setBulkCsvPaste] = useState('');
 
   function openDetailsModal(item: InventoryItem) {
     setErrorMsg('');
@@ -217,6 +379,8 @@ export function InventoryCatalogView({
     setAdjOnHand(item.onHand);
     setAdjReserved(item.reserved);
     setAdjBin(item.primaryBin);
+    setAdjLocation(item.location || '');
+    setAdjImageFileName(item.imageFileName || '');
     setAdjReorderPoint(item.reorderPoint);
   }
 
@@ -247,7 +411,8 @@ export function InventoryCatalogView({
       item.sku.toLowerCase().includes(q) ||
       item.title.toLowerCase().includes(q) ||
       item.barcode.toLowerCase().includes(q) ||
-      item.primaryBin.toLowerCase().includes(q);
+      item.primaryBin.toLowerCase().includes(q) ||
+      (item.location || '').toLowerCase().includes(q);
     const matchesBarcodeLookup =
       !bq ||
       item.barcode.toLowerCase().includes(bq) ||
@@ -267,6 +432,10 @@ export function InventoryCatalogView({
   const warningItems = searched.filter(isBelowThreshold);
   const outOfStockCount = warningItems.filter((item) => Math.max(0, item.onHand - item.reserved) === 0).length;
   const filtered = stockFilter === 'warnings' ? warningItems : searched;
+
+  const existingSkuSet = useMemo(() => {
+    return new Set(inventory.map((i) => i.sku.trim().toUpperCase()));
+  }, [inventory]);
 
   function handleBarcodeLookupSubmit(e: FormEvent) {
     e.preventDefault();
@@ -302,13 +471,15 @@ export function InventoryCatalogView({
         'Barcode',
         'Category',
         'Warehouse',
-        'Bin',
+        'Primary Bin',
+        'Location',
         'Unit Cost',
         'Unit Price',
         'On Hand',
         'Reserved',
         'Available',
         'Min Level',
+        'Image File',
       ],
       filtered.map((item) => [
         item.sku,
@@ -317,14 +488,172 @@ export function InventoryCatalogView({
         item.category,
         item.warehouseCode,
         item.primaryBin,
+        item.location || '',
         item.unitCost,
         item.unitPrice,
         item.onHand,
         item.reserved,
         Math.max(0, item.onHand - item.reserved),
         getEffectiveMin(item),
+        item.imageFileName || '',
       ])
     );
+  }
+
+  function handleExportJson() {
+    const payload = filtered.map((item) => ({
+      sku: item.sku,
+      title: item.title,
+      barcode: item.barcode,
+      category: item.category,
+      warehouseCode: item.warehouseCode,
+      primaryBin: item.primaryBin,
+      location: item.location || '',
+      onHand: item.onHand,
+      reserved: item.reserved,
+      available: Math.max(0, item.onHand - item.reserved),
+      reorderPoint: getEffectiveMin(item),
+      unitCost: item.unitCost,
+      unitPrice: item.unitPrice,
+      imageFileName: item.imageFileName || '',
+    }));
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gadolyo-inventory-${tenantId}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function handleDownloadBulkTemplate() {
+    downloadCsv(
+      `gadolyo-bulk-inventory-template.csv`,
+      [
+        'SKU',
+        'Title',
+        'Barcode',
+        'Category',
+        'WarehouseCode',
+        'PrimaryBin',
+        'Location',
+        'OnHand',
+        'ReorderPoint',
+        'UnitCost',
+        'UnitPrice',
+        'ImageFileName',
+      ],
+      [
+        [
+          'GAD-NEW-501',
+          'Smart Shelf Sensor Pro',
+          '8901234567890',
+          'Electronics',
+          warehouses[0]?.code || 'US-EAST-1',
+          'A-01-R02',
+          'Cairo Hub · Aisle 4 · Rack B',
+          120,
+          25,
+          18.5,
+          59.0,
+          'GAD-NEW-501.jpg',
+        ],
+      ]
+    );
+  }
+
+  function parseCsvIntoBulkRows(rawCsv: string) {
+    const lines = rawCsv
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    const firstCells = splitCsvLine(lines[0]).map((c) => c.toLowerCase());
+    const hasHeader = firstCells.includes('sku') || firstCells.includes('title');
+    const dataLines = hasHeader ? lines.slice(1) : lines;
+    const headerIndex = new Map<string, number>();
+    if (hasHeader) {
+      firstCells.forEach((h, idx) => headerIndex.set(h.replace(/[^a-z0-9]/g, ''), idx));
+    }
+
+    const col = (cells: string[], keys: string[], fallbackIdx: number) => {
+      if (hasHeader) {
+        for (const k of keys) {
+          const idx = headerIndex.get(k);
+          if (idx !== undefined) return cells[idx] || '';
+        }
+        return '';
+      }
+      return cells[fallbackIdx] || '';
+    };
+
+    const parsed: BulkInventoryRowInput[] = dataLines
+      .map((line) => {
+        const cells = splitCsvLine(line);
+        return {
+          sku: col(cells, ['sku', 'skucode'], 0).toUpperCase(),
+          title: col(cells, ['title', 'name', 'producttitle'], 1),
+          barcode: col(cells, ['barcode', 'upc'], 2),
+          category: col(cells, ['category'], 3) || 'General',
+          warehouseCode: col(cells, ['warehousecode', 'warehouse'], 4) || warehouses[0]?.code || '',
+          primaryBin: (col(cells, ['primarybin', 'bin'], 5) || 'A-01-R01').toUpperCase(),
+          location: col(cells, ['location', 'racklocation'], 6),
+          onHand: Math.max(0, Number(col(cells, ['onhand', 'qty', 'quantity'], 7)) || 0),
+          reorderPoint: Math.max(0, Number(col(cells, ['reorderpoint', 'minlevel', 'min'], 8)) || 25),
+          unitCost: Math.max(0, Number(col(cells, ['unitcost', 'cost'], 9)) || 0),
+          unitPrice: Math.max(0, Number(col(cells, ['unitprice', 'price'], 10)) || 0),
+          imageFileName: col(cells, ['imagefilename', 'imagefile', 'image'], 11),
+        };
+      })
+      .filter((r) => r.sku.length >= 2);
+
+    if (parsed.length > 0) {
+      setBulkRows(parsed);
+    } else {
+      setErrorMsg('No valid SKU rows detected in CSV.');
+    }
+  }
+
+  function handleBulkCsvUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      setBulkCsvPaste(text);
+      parseCsvIntoBulkRows(text);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
+
+  async function handleBulkSubmit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const result = await bulkUpsertInventoryItems({
+        tenantId,
+        rows: bulkRows,
+        existingInventory: inventory,
+        warehouses,
+        actorUid,
+        actorName,
+      });
+      setBulkModal(false);
+      setAppliedNotice(
+        `Bulk import complete: ${result.createdCount} created, ${result.updatedCount} updated.`
+      );
+      window.setTimeout(() => setAppliedNotice(''), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to import bulk inventory.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleAddSku(e: FormEvent) {
@@ -343,7 +672,9 @@ export function InventoryCatalogView({
         title,
         barcode: barcode || `890${Math.floor(100000000 + Math.random() * 899999999)}`,
         category,
-        imageUrl: '/src/assets/images/product_wireless_headphones_1795631243329.jpg',
+        imageUrl: '',
+        imageFileName: imageFileName.trim() || undefined,
+        location: location.trim() || undefined,
         warehouseId: wh.id,
         warehouseCode: wh.code,
         primaryBin,
@@ -359,6 +690,8 @@ export function InventoryCatalogView({
       setSku('');
       setTitle('');
       setBarcode('');
+      setLocation('');
+      setImageFileName('');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to register SKU.');
     } finally {
@@ -384,6 +717,8 @@ export function InventoryCatalogView({
         onHand: adjOnHand,
         reserved: adjReserved,
         primaryBin: adjBin,
+        location: adjLocation.trim(),
+        imageFileName: canManage ? adjImageFileName.trim() : undefined,
         barcode: canManage && trimmedBarcode !== adjustTarget.barcode ? trimmedBarcode : undefined,
         reorderPoint: canManage ? adjReorderPoint : undefined,
         actorUid,
@@ -443,6 +778,32 @@ export function InventoryCatalogView({
 
   return (
     <div className="space-y-4">
+      {/* Hidden File & Folder Inputs for Universal Browser Support */}
+      <input
+        ref={filePickerRef}
+        type="file"
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => void handleSelectedImageFiles(e)}
+      />
+      <input
+        ref={folderPickerRef}
+        type="file"
+        multiple
+        accept="image/*"
+        {...({ webkitdirectory: '' } as Record<string, string>)}
+        className="hidden"
+        onChange={(e) => void handleSelectedImageFiles(e)}
+      />
+
+      {/* Datalist of local indexed image filenames for instant autocomplete */}
+      <datalist id="local-vault-image-names">
+        {imageVault.entries.map((entry) => (
+          <option key={entry.name} value={entry.name} />
+        ))}
+      </datalist>
+
       {/* Top Summary & Actions Row */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -482,7 +843,7 @@ export function InventoryCatalogView({
           </div>
         </div>
 
-        {/* Configurable Minimum Stock Threshold Policy Controls */}
+        {/* Configurable Minimum Stock Threshold Policy Controls + Bulk & Export */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
             <button
@@ -545,20 +906,104 @@ export function InventoryCatalogView({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            {isAr ? 'تصدير CSV' : 'Export CSV'}
+            Export CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            JSON
           </button>
 
           {canManage && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setBulkModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Bulk Inventory
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWarehouseId(warehouses[0]?.id || '');
+                  setAddModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {t.addSku}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Local Image Folder Vault Bar (Zero Database Upload) */}
+      <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-start md:items-center gap-2.5 text-xs">
+          <div className="p-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 shrink-0">
+            <ImageIcon className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+              <span>Local Item Images Vault (Device Only)</span>
+              <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10px] font-mono text-emerald-700 dark:text-emerald-300">
+                0 bytes stored in DB
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {imageVault.needsReconnectPermission
+                ? `Folder "${imageVault.folderName}" remembered — click Reconnect to reload thumbnails.`
+                : imageVault.entries.length > 0
+                  ? `${imageVault.entries.length} local images indexed (${imageVault.folderName || 'Files'}) · auto-matched by Image File name, SKU, or Barcode.`
+                  : 'Link a local folder or select image files from your device (matched automatically by SKU, Barcode, or Image File name without uploading to Firestore).'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {imageVault.needsReconnectPermission && (
             <button
               type="button"
-              onClick={() => {
-                setWarehouseId(warehouses[0]?.id || '');
-                setAddModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              onClick={() => void handleReconnectFolder()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              {t.addSku}
+              <RefreshCw className="w-3.5 h-3.5" />
+              Reconnect Folder
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handlePickLocalFolder()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            Link Image Folder
+          </button>
+          <button
+            type="button"
+            onClick={() => filePickerRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Select Image Files
+          </button>
+          {(imageVault.entries.length > 0 || imageVault.needsReconnectPermission) && (
+            <button
+              type="button"
+              onClick={() => void handleClearVault()}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 hover:text-rose-600 cursor-pointer"
+            >
+              Clear
             </button>
           )}
         </div>
@@ -717,7 +1162,7 @@ export function InventoryCatalogView({
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <th className="py-3 px-4 text-start">{isAr ? 'الصنف' : 'Product'}</th>
                 <th className="py-3 px-4 text-start">{isAr ? 'الباركود / SKU' : 'Barcode / SKU'}</th>
-                <th className="py-3 px-4 text-start">{isAr ? 'الموقع' : 'Location'}</th>
+                <th className="py-3 px-4 text-start">{isAr ? 'الموقع' : 'Location & Bin'}</th>
                 <th className="py-3 px-4 text-end">{isAr ? 'بالمستودع' : 'On Hand'}</th>
                 <th className="py-3 px-4 text-end">{isAr ? 'محجوز' : 'Reserved'}</th>
                 <th className="py-3 px-4 text-end">{isAr ? 'المتاح' : 'Available'}</th>
@@ -765,6 +1210,9 @@ export function InventoryCatalogView({
                   const isOut = available === 0 && minLevel > 0;
                   const deficit = Math.max(0, minLevel - available);
 
+                  const localImg = resolveItemLocalImage(item, imageVault.entries);
+                  const resolvedSrc = localImg?.objectUrl || (!brokenImages[item.id] ? item.imageUrl : '');
+
                   const rowHighlight = isOut
                     ? 'bg-rose-50/75 dark:bg-rose-950/25 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                     : isLow
@@ -783,12 +1231,16 @@ export function InventoryCatalogView({
                     >
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          {item.imageUrl && !brokenImages[item.id] ? (
+                          {resolvedSrc ? (
                             <img
-                              src={item.imageUrl}
+                              src={resolvedSrc}
                               alt={item.title}
                               referrerPolicy="no-referrer"
-                              onError={() => setBrokenImages((prev) => ({ ...prev, [item.id]: true }))}
+                              onError={() => {
+                                if (!localImg) {
+                                  setBrokenImages((prev) => ({ ...prev, [item.id]: true }));
+                                }
+                              }}
                               className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                             />
                           ) : (
@@ -798,8 +1250,19 @@ export function InventoryCatalogView({
                           )}
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 dark:text-white truncate">{item.title}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {item.category}
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                              <span>{item.category}</span>
+                              {(localImg || item.imageFileName) && (
+                                <span
+                                  className={`font-mono text-[10px] px-1.5 py-0.2 rounded ${
+                                    localImg
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                                  }`}
+                                >
+                                  {localImg ? localImg.name : item.imageFileName}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -833,6 +1296,12 @@ export function InventoryCatalogView({
                         <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                           {item.primaryBin}
                         </div>
+                        {item.location && (
+                          <div className="text-[11px] text-blue-700 dark:text-blue-400 inline-flex items-center gap-1">
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[160px]">{item.location}</span>
+                          </div>
+                        )}
                         <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                           {item.warehouseCode} · ${item.unitPrice.toFixed(2)}
                         </div>
@@ -943,7 +1412,7 @@ export function InventoryCatalogView({
       {/* Add SKU Modal */}
       {addModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-          <div className="max-w-lg w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+          <div className="max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-slate-900 dark:text-white">{t.addSku}</h3>
               <button
@@ -1015,18 +1484,41 @@ export function InventoryCatalogView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">
-                    {isAr ? 'الباركود / UPC (Barcode/SKU)' : 'Barcode / UPC'}
-                  </label>
+                  <label className="block text-xs font-medium mb-1">Barcode / UPC</label>
                   <input
                     type="text"
                     value={barcode}
                     onChange={(e) => setBarcode(e.target.value)}
-                    placeholder={isAr ? 'تلقائي عند الترك فارغاً' : 'Auto if empty'}
+                    placeholder="Auto if empty"
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
                   />
                 </div>
               </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Item Location (Zone / Aisle / Rack)</label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="e.g. Zone B · Aisle 3 · Shelf 2"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Local Image Filename (No Upload)</label>
+                  <input
+                    type="text"
+                    list="local-vault-image-names"
+                    value={imageFileName}
+                    onChange={(e) => setImageFileName(e.target.value)}
+                    placeholder="e.g. GAD-SEN-510.jpg"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-medium mb-1">On Hand</label>
@@ -1040,7 +1532,7 @@ export function InventoryCatalogView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">{isAr ? 'الحد الأدنى' : 'Min Threshold'}</label>
+                  <label className="block text-xs font-medium mb-1">Min Threshold</label>
                   <input
                     type="number"
                     min={0}
@@ -1096,10 +1588,266 @@ export function InventoryCatalogView({
         </div>
       )}
 
-      {/* Inventory Details, Barcode/SKU & Cycle Count Modal */}
+      {/* Bulk Inventory Import Modal */}
+      {bulkModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
+          <div className="max-w-4xl w-full max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display font-bold text-base text-slate-900 dark:text-white">
+                  Bulk Inventory Import & Update
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Upload or paste CSV, or edit rows directly below. Existing SKUs are updated; new SKUs are created.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkModal(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadBulkTemplate}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download CSV Template
+              </button>
+              <input
+                ref={csvFileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={handleBulkCsvUpload}
+              />
+              <button
+                type="button"
+                onClick={() => csvFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Upload CSV File
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setBulkRows((prev) => [
+                    ...prev,
+                    {
+                      sku: '',
+                      title: '',
+                      warehouseCode: warehouses[0]?.code || '',
+                      primaryBin: 'A-01-R01',
+                      location: '',
+                      onHand: 25,
+                      reorderPoint: 15,
+                      unitPrice: 49,
+                      imageFileName: '',
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Row
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Or paste CSV lines (SKU,Title,Barcode,Category,WarehouseCode,PrimaryBin,Location,OnHand,ReorderPoint,UnitCost,UnitPrice,ImageFileName)
+                </label>
+                {bulkCsvPaste.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => parseCsvIntoBulkRows(bulkCsvPaste)}
+                    className="px-2.5 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Parse CSV to Table
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={3}
+                value={bulkCsvPaste}
+                onChange={(e) => setBulkCsvPaste(e.target.value)}
+                placeholder="GAD-TSHIRT-BLK,Black Cotton Tee,890111222333,Apparel,US-EAST-1,B-02-R01,Cairo Hub Zone B,150,20,8,29,GAD-TSHIRT-BLK.jpg"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono"
+              />
+            </div>
+
+            <form onSubmit={handleBulkSubmit} className="space-y-4">
+              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-start border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[10px] font-mono uppercase text-slate-500">
+                      <th className="py-2 px-2">Mode</th>
+                      <th className="py-2 px-2">SKU</th>
+                      <th className="py-2 px-2">Title</th>
+                      <th className="py-2 px-2">WH</th>
+                      <th className="py-2 px-2">Bin</th>
+                      <th className="py-2 px-2">Location</th>
+                      <th className="py-2 px-2">On Hand</th>
+                      <th className="py-2 px-2">Image File</th>
+                      <th className="py-2 px-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {bulkRows.map((row, idx) => {
+                      const isUpdate = row.sku.trim().length >= 2 && existingSkuSet.has(row.sku.trim().toUpperCase());
+                      return (
+                        <tr key={idx}>
+                          <td className="py-2 px-2">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                                isUpdate
+                                  ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {isUpdate ? 'UPDATE' : 'NEW'}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              value={row.sku}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase();
+                                setBulkRows((prev) => prev.map((r, i) => (i === idx ? { ...r, sku: val } : r)));
+                              }}
+                              placeholder="SKU-001"
+                              className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              value={row.title}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setBulkRows((prev) => prev.map((r, i) => (i === idx ? { ...r, title: val } : r)));
+                              }}
+                              placeholder={isUpdate ? '(Optional on update)' : 'Item title'}
+                              className="w-36 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <select
+                              value={row.warehouseCode || warehouses[0]?.code || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setBulkRows((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, warehouseCode: val } : r))
+                                );
+                              }}
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            >
+                              {warehouses.map((w) => (
+                                <option key={w.id} value={w.code}>
+                                  {w.code}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              value={row.primaryBin || ''}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase();
+                                setBulkRows((prev) => prev.map((r, i) => (i === idx ? { ...r, primaryBin: val } : r)));
+                              }}
+                              className="w-24 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              value={row.location || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setBulkRows((prev) => prev.map((r, i) => (i === idx ? { ...r, location: val } : r)));
+                              }}
+                              placeholder="Zone A · Shelf 1"
+                              className="w-32 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="number"
+                              min={0}
+                              value={row.onHand}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || 0;
+                                setBulkRows((prev) => prev.map((r, i) => (i === idx ? { ...r, onHand: val } : r)));
+                              }}
+                              className="w-20 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <input
+                              type="text"
+                              list="local-vault-image-names"
+                              value={row.imageFileName || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setBulkRows((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, imageFileName: val } : r))
+                                );
+                              }}
+                              placeholder="SKU.jpg"
+                              className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <button
+                              type="button"
+                              onClick={() => setBulkRows((prev) => prev.filter((_, i) => i !== idx))}
+                              className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkModal(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || bulkRows.length === 0}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Import {bulkRows.length} {bulkRows.length === 1 ? 'Row' : 'Rows'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Inventory Details, Barcode/SKU, Location & Cycle Count Modal */}
       {adjustTarget && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+          <div className="max-w-md w-full max-h-[90vh] overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="font-display font-bold text-base text-slate-900 dark:text-white truncate">
@@ -1116,7 +1864,6 @@ export function InventoryCatalogView({
               </button>
             </div>
             <form onSubmit={handleAdjustSubmit} className="space-y-3">
-              {/* Dedicated Barcode / SKU section */}
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-2.5">
                 <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <Barcode className="w-3.5 h-3.5" />
@@ -1150,20 +1897,11 @@ export function InventoryCatalogView({
                     />
                   </div>
                 </div>
-                {!canManage && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {isAr
-                      ? 'تعديل الباركود متاح للمديرين أو المالك فقط.'
-                      : 'Barcode editing requires manager or owner permissions.'}
-                  </p>
-                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">
-                    {isAr ? 'الكمية بالمستودع (On Hand)' : 'On Hand Quantity'}
-                  </label>
+                  <label className="block text-xs font-medium mb-1">On Hand Quantity</label>
                   <input
                     type="number"
                     min={0}
@@ -1174,9 +1912,7 @@ export function InventoryCatalogView({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">
-                    {isAr ? 'الكمية المحجوزة (Reserved)' : 'Reserved Quantity'}
-                  </label>
+                  <label className="block text-xs font-medium mb-1">Reserved Quantity</label>
                   <input
                     type="number"
                     min={0}
@@ -1187,38 +1923,55 @@ export function InventoryCatalogView({
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  {isAr ? 'الموقع الأساسي (Bin)' : 'Primary Bin'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={adjBin}
-                  onChange={(e) => setAdjBin(e.target.value.toUpperCase())}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
-                />
-              </div>
-              {canManage && (
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium mb-1">
-                    {isAr ? 'الحد الأدنى للمخزون (Minimum Threshold)' : 'Minimum Stock Threshold (Reorder Point)'}
-                  </label>
+                  <label className="block text-xs font-medium mb-1">Primary Bin</label>
                   <input
-                    type="number"
-                    min={0}
-                    max={10000000}
+                    type="text"
                     required
-                    value={adjReorderPoint}
-                    onChange={(e) => setAdjReorderPoint(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
+                    value={adjBin}
+                    onChange={(e) => setAdjBin(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
                   />
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    {isAr
-                      ? 'يظهر تنبيه تلقائي عند انخفاض المخزون المتاح عن هذا الحد.'
-                      : 'Triggers a low-stock warning whenever available stock falls below this level.'}
-                  </p>
                 </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Item Location</label>
+                  <input
+                    type="text"
+                    value={adjLocation}
+                    onChange={(e) => setAdjLocation(e.target.value)}
+                    placeholder="Zone A · Shelf 2"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </div>
+              </div>
+
+              {canManage && (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Local Image Filename (No DB Upload)</label>
+                    <input
+                      type="text"
+                      list="local-vault-image-names"
+                      value={adjImageFileName}
+                      onChange={(e) => setAdjImageFileName(e.target.value)}
+                      placeholder={`${adjustTarget.sku}.jpg`}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Minimum Stock Threshold (Reorder Point)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000000}
+                      required
+                      value={adjReorderPoint}
+                      onChange={(e) => setAdjReorderPoint(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                </>
               )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -1272,7 +2025,6 @@ export function InventoryCatalogView({
               </button>
             </div>
 
-            {/* Current Stock Snapshot Strip */}
             <div className="px-6 py-3 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 grid grid-cols-4 gap-3 text-xs">
               <div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">{isAr ? 'بالمستودع' : 'On Hand'}</div>
@@ -1300,18 +2052,15 @@ export function InventoryCatalogView({
               </div>
             </div>
 
-            {/* Audit Events Feed */}
             <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
               {historyLoading && skuAuditHistory.length === 0 ? (
                 <div className="p-6 text-xs font-mono text-slate-500 dark:text-slate-400">
-                  {isAr ? 'جاري تحميل سجل التعديلات...' : 'Loading SKU stock adjustment history...'}
+                  Loading SKU stock adjustment history...
                 </div>
               ) : skuAuditHistory.length === 0 ? (
                 <div className="p-6 text-xs text-slate-500 dark:text-slate-400 space-y-3">
                   <p>
-                    {isAr
-                      ? 'لا توجد تعديلات مخزون مسجلة لهذا الصنف حتى الآن. عند إجراء جرد أو تحديث الكميات، سيظهر من قام بالتغيير ومتى تم.'
-                      : 'No stock adjustments recorded for this SKU yet. Any cycle count or threshold change will appear here with actor and timestamp.'}
+                    No stock adjustments recorded for this SKU yet. Any cycle count or threshold change will appear here with actor and timestamp.
                   </p>
                   {canOperate && (
                     <button
@@ -1324,7 +2073,7 @@ export function InventoryCatalogView({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
-                      {isAr ? 'تسجيل أول تعديل جرد' : 'Record Cycle Count'}
+                      Record Cycle Count
                     </button>
                   )}
                 </div>
@@ -1345,12 +2094,10 @@ export function InventoryCatalogView({
                         <span>{formatAuditTimestamp(log)}</span>
                       </div>
                     </div>
-
                     <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{log.details}</p>
-
                     <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                       <UserIcon className="w-3 h-3" />
-                      <span>{isAr ? 'بواسطة:' : 'Changed by:'}</span>
+                      <span>Changed by:</span>
                       <span className="font-medium text-slate-800 dark:text-slate-200">{log.actorName}</span>
                     </div>
                   </div>
@@ -1360,7 +2107,7 @@ export function InventoryCatalogView({
 
             <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex items-center justify-between gap-3">
               <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {skuAuditHistory.length} {isAr ? 'سجلات' : skuAuditHistory.length === 1 ? 'entry' : 'entries'}
+                {skuAuditHistory.length} {skuAuditHistory.length === 1 ? 'entry' : 'entries'}
               </span>
               <div className="flex items-center gap-2">
                 {canOperate && (
@@ -1374,7 +2121,7 @@ export function InventoryCatalogView({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3 h-3" />
-                    {isAr ? 'تعديل المخزون' : 'Adjust Stock'}
+                    Adjust Stock
                   </button>
                 )}
                 <button
@@ -1382,7 +2129,7 @@ export function InventoryCatalogView({
                   onClick={() => setHistoryTarget(null)}
                   className="px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
                 >
-                  {isAr ? 'إغلاق' : 'Close'}
+                  Close
                 </button>
               </div>
             </div>

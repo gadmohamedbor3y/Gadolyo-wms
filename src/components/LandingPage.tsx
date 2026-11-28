@@ -11,6 +11,7 @@ import {
   KeyRound,
   Layers,
   Lock,
+  LogIn,
   LogOut,
   Mail,
   Megaphone,
@@ -46,6 +47,7 @@ interface LandingPageProps {
   onCheckoutComplete: (tenantId: string) => void;
   onJoinSuccess: (tenantId: string) => void;
   onOpenClientPortal?: () => void;
+  onClientLogin?: () => void;
   onOpenAdminDashboard: () => void;
   onCancel?: () => void;
 }
@@ -158,6 +160,7 @@ export function LandingPage({
   onCheckoutComplete,
   onJoinSuccess,
   onOpenClientPortal,
+  onClientLogin,
   onOpenAdminDashboard,
   onCancel,
 }: LandingPageProps) {
@@ -259,6 +262,35 @@ export function LandingPage({
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : isAr ? 'تعذر تسجيل الدخول عبر Google.' : 'Google sign-in failed.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function handleClientLogin() {
+    setFormError('');
+    if (user) {
+      if (hasExistingTenants && onOpenClientPortal) {
+        onOpenClientPortal();
+      } else {
+        setOnboardingMode('checkout');
+        scrollToSection('checkout');
+      }
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      const cred = await signInWithGooglePopup();
+      if (cred.user.email && !billingEmail) {
+        setBillingEmail(cred.user.email);
+      }
+      if (cred.user.displayName && !cardHolder) {
+        setCardHolder(cred.user.displayName);
+      }
+      onClientLogin?.();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      scrollToSection('checkout');
     } finally {
       setAuthLoading(false);
     }
@@ -446,15 +478,21 @@ export function LandingPage({
               </button>
             )}
 
-            {user && hasExistingTenants && onOpenClientPortal && (
-              <button
-                type="button"
-                onClick={onOpenClientPortal}
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                {isAr ? 'بوابة المستودع' : 'Client WMS'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleClientLogin()}
+              disabled={authLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <LogIn className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>
+                {authLoading
+                  ? 'Signing in...'
+                  : user && hasExistingTenants
+                    ? 'Client WMS'
+                    : 'Client Login'}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -501,6 +539,22 @@ export function LandingPage({
               >
                 <span>{isAr ? 'اشترك وابدأ الآن' : 'Subscribe & Launch Workspace'}</span>
                 <ArrowRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleClientLogin()}
+                disabled={authLoading}
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>
+                  {authLoading
+                    ? 'Signing in...'
+                    : user && hasExistingTenants
+                      ? 'Open Client WMS'
+                      : 'Client Login'}
+                </span>
               </button>
 
               <button
@@ -1304,15 +1358,13 @@ export function LandingPage({
           </div>
 
           <div className="flex items-center gap-5">
-            {onOpenClientPortal && user && hasExistingTenants && (
-              <button
-                type="button"
-                onClick={onOpenClientPortal}
-                className="hover:text-slate-900 dark:hover:text-white cursor-pointer"
-              >
-                {isAr ? 'بوابة الشركات والمستودعات' : 'Client WMS Portal'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleClientLogin()}
+              className="hover:text-slate-900 dark:hover:text-white cursor-pointer"
+            >
+              {user && hasExistingTenants ? 'Client WMS Portal' : 'Client Login'}
+            </button>
             <button
               type="button"
               onClick={onOpenAdminDashboard}
